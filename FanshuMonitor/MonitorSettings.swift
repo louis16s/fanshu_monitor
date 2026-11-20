@@ -522,7 +522,7 @@ final class MonitorSettings: ObservableObject {
             case .cpu:
                 return ["系统": "system", "用户": "user", "闲置": "idle", "温度": "temperature"]
             case .gpu:
-                return ["GPU内存": "gpu-memory", "已分配": "allocated", "渲染": "render", "分块": "tiler", "温度": "temperature"]
+                return ["GPU内存": "gpu-memory", "已分配": "allocated", "渲染": "render", "分块": "tiler"]
             case .memory:
                 return ["已用": "used", "压力": "pressure", "总量": "total", "App 占用": "app-memory", "缓存": "cached", "已压缩": "compressed"]
             case .battery:

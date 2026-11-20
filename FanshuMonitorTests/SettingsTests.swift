@@ -51,10 +51,9 @@ struct SettingsTests {
         #expect(MonitorKind.battery.availableMetrics.contains { $0.id == "power-flow" })
     }
 
-    @Test func gpuTemperatureIsLastAndExplainsM5Availability() {
+    @Test func gpuMetricsDoNotExposeTemperature() {
         let metrics = MonitorKind.gpu.availableMetrics
-        #expect(metrics.last?.id == "temperature")
-        #expect(metrics.last?.subtitle?.isEmpty == false)
+        #expect(metrics.map(\.id) == ["gpu-memory", "allocated", "render", "tiler"])
     }
 
     @Test func lockScreenPolicyOrderPersistsAfterMovingACard() {
@@ -389,13 +388,36 @@ struct SettingsTests {
         #expect(settings.isMetricEnabled("compressed", for: .memory))
     }
 
-    @Test func gpuTemperatureIsOptionalByDefault() {
-        let defaults = UserDefaults(suiteName: "gpuTemperatureIsOptionalByDefault")!
-        defaults.removePersistentDomain(forName: "gpuTemperatureIsOptionalByDefault")
+    @Test func legacyGPUTemperaturePreferenceIsRemoved() {
+        let defaults = UserDefaults(suiteName: "legacyGPUTemperaturePreferenceIsRemoved")!
+        defaults.removePersistentDomain(forName: "legacyGPUTemperaturePreferenceIsRemoved")
+        defaults.set(["gpu-memory", "allocated", "render", "tiler", "temperature"],
+                     forKey: "settings.enabledMetrics.gpu")
         let settings = MonitorSettings(defaults: defaults)
 
         #expect(!settings.isMetricEnabled("temperature", for: .gpu))
-        #expect(settings.canEnableMetric("temperature", for: .gpu))
+        #expect(!settings.canEnableMetric("temperature", for: .gpu))
+        #expect(settings.enabledMetrics[.gpu] == ["gpu-memory", "allocated", "render", "tiler"])
+        #expect(defaults.array(forKey: "settings.enabledMetrics.gpu") as? [String]
+            == ["allocated", "gpu-memory", "render", "tiler"])
+    }
+
+    @Test func hidingModulePreservesItsSelectionsForWhenItIsShownAgain() {
+        let suite = "hidingModulePreservesItsSelectionsForWhenItIsShownAgain"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = MonitorSettings(defaults: defaults)
+        settings.setMetric("tiler", enabled: true, for: .gpu)
+        let selected = settings.enabledMetrics[.gpu]
+
+        settings.setVisible(false, for: .gpu)
+        #expect(!settings.isVisible(.gpu))
+        #expect(settings.enabledMetrics[.gpu] == selected)
+
+        settings.setVisible(true, for: .gpu)
+        #expect(settings.isVisible(.gpu))
+        #expect(settings.enabledMetrics[.gpu] == selected)
     }
 
     @Test func codexPlanCanBeSelectedForTheDetailGrid() {

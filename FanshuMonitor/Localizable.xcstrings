@@ -844,38 +844,6 @@
         }
       }
     },
-    "metric.gpu.temperature": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "温度"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Temperature"
-          }
-        }
-      }
-    },
-    "metric.gpu.temperature.m5-unavailable": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "不适用于 M5 设备"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Not available on M5 devices"
-          }
-        }
-      }
-    },
     "metric.memory.used": {
       "localizations": {
         "zh-Hans": {

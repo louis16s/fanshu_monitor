@@ -35,40 +35,38 @@ struct SamplerReliabilityTests {
     }
 
     @Test func gpuMissingDetailsAreUnknownAndZeroRemainsReal() {
-        let context = MonitorSamplingContext(enabledMetricIDs: ["temperature", "tiler"], panelVisible: true)
+        let context = MonitorSamplingContext(enabledMetricIDs: ["tiler"], panelVisible: true)
         var previous = MonitorModule.placeholder(kind: .gpu)
-        previous.metrics = [MonitorMetric(name: "temperature", value: "55°C")]
         let missing = GPUSampler(readGPU: {
             GPUReading(utilization: 10, renderUtilization: nil, tilerUtilization: nil, usedMemory: nil, allocatedMemory: nil)
-        }, readTemperature: { nil }).sample(previous: previous, context: context)
+        }).sample(previous: previous, context: context)
         #expect(missing.summary == "10%")
-        #expect(missing.metrics.first { $0.name == "temperature" }?.value == "55°C")
+        #expect(missing.metrics.first { $0.name == "temperature" } == nil)
         for id: MetricID in ["gpu-memory", "allocated", "render", "tiler"] {
             #expect(missing.metrics.first { $0.name == id }?.value == "--")
         }
         let zero = GPUSampler(readGPU: {
             GPUReading(utilization: 0, renderUtilization: 0, tilerUtilization: 0, usedMemory: 0, allocatedMemory: 0)
-        }, readTemperature: { 60 }).sample(previous: missing, context: context)
+        }).sample(previous: missing, context: context)
         #expect(zero.metrics.first { $0.name == "render" }?.value == "0%")
-        #expect(zero.metrics.first { $0.name == "temperature" }?.value == "60°C")
         let placeholder = GPUSampler(readGPU: {
             GPUReading(utilization: 10, renderUtilization: nil, tilerUtilization: nil, usedMemory: nil, allocatedMemory: nil)
-        }, readTemperature: { nil }).sample(previous: .placeholder(kind: .gpu), context: context)
+        }).sample(previous: .placeholder(kind: .gpu), context: context)
         #expect(placeholder.summary == "10%")
         #expect(placeholder.metrics.first { $0.name == "render" }?.value == "--")
         var reading = GPUReading(utilization: 0, renderUtilization: 0, tilerUtilization: 0, usedMemory: 0, allocatedMemory: 0)
-        let sampler = GPUSampler(readGPU: { reading }, readTemperature: { nil })
+        let sampler = GPUSampler(readGPU: { reading })
         let realZero = sampler.sample(previous: nil, context: context)
         reading = GPUReading(utilization: 10, renderUtilization: nil, tilerUtilization: nil, usedMemory: nil, allocatedMemory: nil)
         let retained = sampler.sample(previous: realZero, context: context)
         #expect(retained.metrics.first { $0.name == "render" }?.value == "0%")
-        let recreated = GPUSampler(readGPU: { reading }, readTemperature: { nil })
+        let recreated = GPUSampler(readGPU: { reading })
             .sample(previous: realZero, context: context)
         #expect(recreated.metrics.first { $0.name == "render" }?.value == "0%")
     }
 
     @Test func gpuNonFiniteDetailsRetainLastValidValuesWithoutFormattingCrashes() {
-        let context = MonitorSamplingContext(enabledMetricIDs: ["temperature", "tiler"], panelVisible: true)
+        let context = MonitorSamplingContext(enabledMetricIDs: ["tiler"], panelVisible: true)
         var reading = GPUReading(
             utilization: 50,
             renderUtilization: 24,
@@ -76,7 +74,7 @@ struct SamplerReliabilityTests {
             usedMemory: 1_024,
             allocatedMemory: 4_096
         )
-        let sampler = GPUSampler(readGPU: { reading }, readTemperature: { nil })
+        let sampler = GPUSampler(readGPU: { reading })
         let valid = sampler.sample(previous: nil, context: context)
         let validMemory = valid.metrics.first { $0.name == "gpu-memory" }?.value
         let validAllocated = valid.metrics.first { $0.name == "allocated" }?.value
@@ -118,31 +116,22 @@ struct SamplerReliabilityTests {
                     usedMemory: 0,
                     allocatedMemory: 0
                 )
-            },
-            readTemperature: { nil }
+            }
         )
 
         #expect(sampler.sample(previous: previous, context: context) == previous)
     }
 
-    @Test func gpuTemperatureSurvivesTemporaryMetricDisableAndSensorFailure() {
-        var temperature: Double? = 55
+    @Test func gpuSamplerIgnoresLegacyTemperatureMetric() {
         let sampler = GPUSampler(
             readGPU: {
                 GPUReading(utilization: 15, renderUtilization: 10, tilerUtilization: nil,
                            usedMemory: 1_024, allocatedMemory: 2_048)
-            },
-            readTemperature: { temperature }
+            }
         )
         let enabled = MonitorSamplingContext(enabledMetricIDs: ["temperature"], panelVisible: true)
-        let disabled = MonitorSamplingContext(enabledMetricIDs: [], panelVisible: true)
         let original = sampler.sample(previous: nil, context: enabled)
-        #expect(original.metrics.first { $0.name == "temperature" }?.value == "55°C")
-        temperature = nil
-        let withoutMetric = sampler.sample(previous: original, context: disabled)
-        #expect(withoutMetric.metrics.first { $0.name == "temperature" } == nil)
-        let reenabled = sampler.sample(previous: withoutMetric, context: enabled)
-        #expect(reenabled.metrics.first { $0.name == "temperature" }?.value == "55°C")
+        #expect(original.metrics.first { $0.name == "temperature" } == nil)
     }
 
     @Test func smcRetriesFailedConnectionButKeepsUnsupportedKeys() {
@@ -153,23 +142,23 @@ struct SamplerReliabilityTests {
             attempts += 1
             return attempts == 1 ? nil : source
         }, now: { date })
-        #expect(cache.temperature(gpu: false) == nil)
-        #expect(cache.temperature(gpu: false) == nil)
+        #expect(cache.temperature() == nil)
+        #expect(cache.temperature() == nil)
         #expect(attempts == 1)
         date.addTimeInterval(15)
-        #expect(cache.temperature(gpu: false) == 55)
+        #expect(cache.temperature() == 55)
         source.value = nil
-        #expect(cache.temperature(gpu: false) == nil)
-        #expect(cache.temperature(gpu: false) == nil)
+        #expect(cache.temperature() == nil)
+        #expect(cache.temperature() == nil)
         #expect(attempts == 2)
         source.isConnectionValid = false
-        #expect(cache.temperature(gpu: false) == nil)
-        #expect(cache.temperature(gpu: false) == nil)
+        #expect(cache.temperature() == nil)
+        #expect(cache.temperature() == nil)
         #expect(attempts == 2)
         date.addTimeInterval(15)
         source.isConnectionValid = true
         source.value = 60
-        #expect(cache.temperature(gpu: true) == 60)
+        #expect(cache.temperature() == 60)
         #expect(attempts == 3)
     }
 
@@ -182,9 +171,9 @@ struct SamplerReliabilityTests {
             return attempts == 1 ? nil : source
         }, now: { date })
 
-        #expect(cache.temperature(gpu: false) == nil)
+        #expect(cache.temperature() == nil)
         date = date.addingTimeInterval(-3_600)
-        #expect(cache.temperature(gpu: false) == 55)
+        #expect(cache.temperature() == 55)
         #expect(attempts == 2)
     }
 }
@@ -193,5 +182,4 @@ nonisolated private final class FakeTemperatureSource: SMCTemperatureSource {
     var isConnectionValid = true
     var value: Double? = 55
     func cpuTemperature() -> Double? { value }
-    func gpuTemperature() -> Double? { value }
 }

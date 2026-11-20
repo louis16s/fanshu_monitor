@@ -19,107 +19,131 @@ struct ModuleSettingsView: View {
                 }
             }
 
-            if kind == .codex {
-                SettingsGroup("Codex") {
-                    SettingsRow(title: String(localized: "settings.codex-header"), subtitle: String(localized: "settings.codex-header.subtitle")) {
-                        Picker("", selection: $settings.codexHeaderDetailPreference) {
-                            ForEach(CodexHeaderDetailPreference.allCases) { preference in
-                                Text(preference.title).tag(preference)
+            Group {
+                if kind == .codex {
+                    SettingsGroup("Codex") {
+                        SettingsRow(
+                            title: String(localized: "settings.codex-header"),
+                            subtitle: String(localized: "settings.codex-header.subtitle")
+                        ) {
+                            Picker("", selection: $settings.codexHeaderDetailPreference) {
+                                ForEach(CodexHeaderDetailPreference.allCases) { preference in
+                                    Text(preference.title).tag(preference)
+                                }
                             }
+                            .labelsHidden()
+                            .pickerStyle(.segmented)
+                            .frame(width: 154)
                         }
-                        .labelsHidden()
-                        .pickerStyle(.segmented)
-                        .frame(width: 154)
-                    }
 
-                    SettingsDivider()
-
-                    SettingsRow(title: String(localized: "settings.codex-refresh-interval"), subtitle: String(localized: "settings.codex-refresh-interval.subtitle")) {
-                        Stepper(value: $settings.codexRefreshIntervalMinutes, in: 1...60, step: 1) {
-                            Text(codexRefreshIntervalText)
-                                .monospacedDigit()
-                        }
-                        .fixedSize()
-                    }
-
-                    SettingsDivider()
-
-                    SettingsRow(title: String(localized: "settings.codex-adaptive-refresh-interval"), subtitle: String(localized: "settings.codex-adaptive-refresh-interval.subtitle")) {
-                        Stepper(value: $settings.codexAdaptiveRefreshIntervalMinutes, in: 1...60, step: 1) {
-                            Text(codexAdaptiveRefreshIntervalText)
-                                .monospacedDigit()
-                        }
-                        .fixedSize()
-                    }
-                }
-
-                CodexProxySettingsGroup(settings: settings)
-            }
-
-            if kind == .battery {
-                SettingsGroup(String(localized: "settings.power-flow")) {
-                    SettingsRow(
-                        title: String(localized: "settings.power-flow.show"),
-                        subtitle: String(localized: "settings.power-flow.subtitle")
-                    ) {
-                        Toggle("", isOn: Binding(
-                            get: { settings.isMetricEnabled("power-flow", for: .battery) },
-                            set: { settings.setMetric("power-flow", enabled: $0, for: .battery) }
-                        ))
-                        .toggleStyle(.switch)
-                        .labelsHidden()
-                    }
-                }
-            }
-
-            SettingsGroup(kind == .codex ? String(localized: "settings.codex-limits") : String(localized: "settings.metrics")) {
-                ForEach(Array(displayedMetrics.enumerated()), id: \.element.id) { index, metric in
-                    let isSelected = settings.isMetricEnabled(metric.id, for: kind)
-                    MetricSelectionRow(
-                        title: metric.title,
-                        subtitle: metric.subtitle,
-                        isSelected: isSelected,
-                        isEnabled: isLocked(metric) || settings.canEnableMetric(metric.id, for: kind),
-                        isLocked: isLocked(metric)
-                    ) {
-                        guard !isLocked(metric) else { return }
-                        settings.setMetric(metric.id, enabled: !isSelected, for: kind)
-                    }
-
-                    if index < displayedMetrics.count - 1 {
                         SettingsDivider()
+
+                        SettingsRow(
+                            title: String(localized: "settings.codex-refresh-interval"),
+                            subtitle: String(localized: "settings.codex-refresh-interval.subtitle")
+                        ) {
+                            Stepper(value: $settings.codexRefreshIntervalMinutes, in: 1...60, step: 1) {
+                                Text(codexRefreshIntervalText)
+                                    .monospacedDigit()
+                            }
+                            .fixedSize()
+                        }
+
+                        SettingsDivider()
+
+                        SettingsRow(
+                            title: String(localized: "settings.codex-adaptive-refresh-interval"),
+                            subtitle: String(localized: "settings.codex-adaptive-refresh-interval.subtitle")
+                        ) {
+                            Stepper(value: $settings.codexAdaptiveRefreshIntervalMinutes, in: 1...60, step: 1) {
+                                Text(codexAdaptiveRefreshIntervalText)
+                                    .monospacedDigit()
+                            }
+                            .fixedSize()
+                        }
+                    }
+
+                    CodexProxySettingsGroup(settings: settings)
+                }
+
+                if kind == .battery {
+                    SettingsGroup(String(localized: "settings.power-flow")) {
+                        SettingsRow(
+                            title: String(localized: "settings.power-flow.show"),
+                            subtitle: String(localized: "settings.power-flow.subtitle")
+                        ) {
+                            Toggle(
+                                "",
+                                isOn: Binding(
+                                    get: { settings.isMetricEnabled("power-flow", for: .battery) },
+                                    set: { settings.setMetric("power-flow", enabled: $0, for: .battery) }
+                                )
+                            )
+                            .toggleStyle(.switch)
+                            .labelsHidden()
+                        }
                     }
                 }
 
-                if let limit = MonitorSettings.enabledMetricLimit(for: kind),
-                   displayedMetrics.count > limit {
-                    SettingsDivider()
+                SettingsGroup(
+                    kind == .codex
+                        ? String(localized: "settings.codex-limits") : String(localized: "settings.metrics")
+                ) {
+                    ForEach(Array(displayedMetrics.enumerated()), id: \.element.id) { index, metric in
+                        let isSelected = settings.isMetricEnabled(metric.id, for: kind)
+                        MetricSelectionRow(
+                            title: metric.title,
+                            subtitle: metric.subtitle,
+                            isSelected: isSelected,
+                            isEnabled: isLocked(metric) || settings.canEnableMetric(metric.id, for: kind),
+                            isLocked: isLocked(metric)
+                        ) {
+                            guard !isLocked(metric) else { return }
+                            settings.setMetric(metric.id, enabled: !isSelected, for: kind)
+                        }
 
-                    HStack {
-                        Text(String(localized: "settings.metrics-limit") + "\(limit)" + String(localized: "settings.metrics-limit-suffix"))
+                        if index < displayedMetrics.count - 1 {
+                            SettingsDivider()
+                        }
+                    }
+
+                    if let limit = MonitorSettings.enabledMetricLimit(for: kind),
+                        displayedMetrics.count > limit
+                    {
+                        SettingsDivider()
+
+                        HStack {
+                            Text(
+                                String(localized: "settings.metrics-limit") + "\(limit)"
+                                    + String(localized: "settings.metrics-limit-suffix")
+                            )
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        Spacer(minLength: 0)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
                 }
-            }
 
-            if kind == .codex,
-               let activeTasksMetric = kind.availableMetrics.first(where: { $0.id == "active-tasks" }) {
-                SettingsGroup(String(localized: "settings.codex-activity")) {
-                    let isSelected = settings.isMetricEnabled(activeTasksMetric.id, for: kind)
-                    MetricSelectionRow(
-                        title: String(localized: "settings.codex-active-tasks"),
-                        subtitle: String(localized: "settings.codex-active-tasks.subtitle"),
-                        isSelected: isSelected,
-                        isEnabled: true
-                    ) {
-                        settings.setMetric(activeTasksMetric.id, enabled: !isSelected, for: kind)
+                if kind == .codex,
+                    let activeTasksMetric = kind.availableMetrics.first(where: { $0.id == "active-tasks" })
+                {
+                    SettingsGroup(String(localized: "settings.codex-activity")) {
+                        let isSelected = settings.isMetricEnabled(activeTasksMetric.id, for: kind)
+                        MetricSelectionRow(
+                            title: String(localized: "settings.codex-active-tasks"),
+                            subtitle: String(localized: "settings.codex-active-tasks.subtitle"),
+                            isSelected: isSelected,
+                            isEnabled: true
+                        ) {
+                            settings.setMetric(activeTasksMetric.id, enabled: !isSelected, for: kind)
+                        }
                     }
                 }
             }
+            .opacity(settings.isVisible(kind) ? 1 : 0.48)
+            .disabled(!settings.isVisible(kind))
         }
     }
 

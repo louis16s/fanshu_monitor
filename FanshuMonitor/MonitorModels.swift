@@ -125,12 +125,6 @@ nonisolated enum MonitorKind: String, CaseIterable, Identifiable, Sendable {
                 MetricSwitch(id: "allocated", title: String(localized: "metric.gpu.allocated"), isDefault: true),
                 MetricSwitch(id: "render", title: String(localized: "metric.gpu.render"), isDefault: true),
                 MetricSwitch(id: "tiler", title: String(localized: "metric.gpu.tiler"), isDefault: false),
-                MetricSwitch(
-                    id: "temperature",
-                    title: String(localized: "metric.gpu.temperature"),
-                    subtitle: String(localized: "metric.gpu.temperature.m5-unavailable"),
-                    isDefault: false
-                ),
             ]
         case .memory:
             return [
@@ -266,7 +260,6 @@ nonisolated struct MonitorModule: Equatable, Identifiable, Sendable {
                 MonitorMetric(name: "gpu-memory", value: "--"),
                 MonitorMetric(name: "allocated", value: "--"),
                 MonitorMetric(name: "render", value: "--"),
-                MonitorMetric(name: "temperature", value: "--"),
                 MonitorMetric(name: "tiler", value: "--")
             ]
             pressure = nil

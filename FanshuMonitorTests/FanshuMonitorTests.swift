@@ -80,7 +80,7 @@ struct FanshuMonitorTests {
         #expect(cpu.metrics.allSatisfy { $0.value == "--" })
         #expect(cpu.metrics.map(\.name) == ["system", "user", "idle", "temperature"])
         #expect(gpu.summary == "--")
-        #expect(gpu.metrics.map(\.name) == ["gpu-memory", "allocated", "render", "temperature", "tiler"])
+        #expect(gpu.metrics.map(\.name) == ["gpu-memory", "allocated", "render", "tiler"])
         #expect(memory.summary == "--")
         #expect(memory.pressure == .unknown)
         #expect(memory.metrics.map(\.name) == ["used", "pressure", "compressed", "app-memory", "cached", "total"])

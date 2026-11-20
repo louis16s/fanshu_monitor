@@ -4,7 +4,6 @@ import IOKit
 nonisolated protocol SMCTemperatureSource: AnyObject {
     var isConnectionValid: Bool { get }
     func cpuTemperature() -> Double?
-    func gpuTemperature() -> Double?
 }
 
 nonisolated final class SMCTemperatureCache {
@@ -20,7 +19,7 @@ nonisolated final class SMCTemperatureCache {
         self.now = now
     }
 
-    func temperature(gpu: Bool) -> Double? {
+    func temperature() -> Double? {
         guard !Task.isCancelled else { return nil }
         let currentDate = now()
         if let lastObservedDate, currentDate < lastObservedDate {
@@ -37,7 +36,7 @@ nonisolated final class SMCTemperatureCache {
             }
         }
         guard let source else { return nil }
-        let value = gpu ? source.gpuTemperature() : source.cpuTemperature()
+        let value = source.cpuTemperature()
         if !source.isConnectionValid {
             self.source = nil
             deferReconnect()
@@ -62,10 +61,6 @@ nonisolated final class SMCReader: SMCTemperatureSource {
     private static let temperatureKeys = [
         "Tp09", "Tp0T", "Tp01", "Tp05", "Tp0D", "Tp0H", "Tp0L", "Tp0P", "Tp0X", "Tp0b"
     ]
-    private static let gpuTemperatureKeys = [
-        "TG0D", "TG0P", "TG0H", "TG0T", "Tg0D", "Tg0P", "Tg0H", "Tg0T"
-    ]
-
     init?() {
         var iterator: io_iterator_t = 0
         let matchingDictionary = IOServiceMatching("AppleSMC")
@@ -87,10 +82,6 @@ nonisolated final class SMCReader: SMCTemperatureSource {
 
     func cpuTemperature() -> Double? {
         averageTemperature(for: Self.temperatureKeys)
-    }
-
-    func gpuTemperature() -> Double? {
-        averageTemperature(for: Self.gpuTemperatureKeys)
     }
 
     private func averageTemperature(for keys: [String]) -> Double? {

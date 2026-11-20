@@ -5,14 +5,11 @@ import OSLog
 
 nonisolated final class GPUSampler: MonitorSampler {
     var kind: MonitorKind { .gpu }
-    private let temperatures = SMCTemperatureCache()
     private let readGPU: (() -> GPUReading?)?
-    private let readTemperature: (() -> Double?)?
     private var lastKnownDetails: [MetricID: String] = [:]
 
-    init(readGPU: (() -> GPUReading?)? = nil, readTemperature: (() -> Double?)? = nil) {
+    init(readGPU: (() -> GPUReading?)? = nil) {
         self.readGPU = readGPU
-        self.readTemperature = readTemperature
     }
     private var lastUnavailableLogDate: Date?
 
@@ -54,20 +51,6 @@ nonisolated final class GPUSampler: MonitorSampler {
                 initialValue: "--"
             )
         ))
-
-        if context.includes("temperature") {
-            let temperature = CPUSampler.retainedTemperatureText(
-                context.shouldCollectExpensiveMetric("temperature")
-                    ? (readTemperature != nil ? readTemperature?() : temperatures.temperature(gpu: true))
-                    : nil,
-                previous: previous,
-                lastKnown: lastKnownDetails["temperature"]
-            )
-            if temperature != "--" {
-                lastKnownDetails["temperature"] = temperature
-            }
-            metrics.append(MonitorMetric(name: "temperature", value: temperature))
-        }
 
         if context.includes("tiler") {
             metrics.append(MonitorMetric(

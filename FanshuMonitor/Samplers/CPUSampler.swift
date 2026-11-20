@@ -21,7 +21,7 @@ nonisolated final class CPUSampler: MonitorSampler {
         let metrics: [MonitorMetric]
         let total: Double
         let temperature = Self.retainedTemperatureText(
-            context.shouldCollectExpensiveMetric("temperature") ? temperatures.temperature(gpu: false) : nil,
+            context.shouldCollectExpensiveMetric("temperature") ? temperatures.temperature() : nil,
             previous: previous,
             lastKnown: lastKnownTemperature
         )
