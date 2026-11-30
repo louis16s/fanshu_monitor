@@ -52,18 +52,15 @@ This is the current `0.3.4` website and live panel preview. Open the [website](h
   <img src="images/site-preview.png" width="900" alt="Fanshu Monitor website and live panel preview">
 </p>
 
-## Install
+## Run Locally
 
-1. Open [Releases](https://github.com/louis16s/fanshu_monitor/releases)
-2. Download the latest `FanshuMonitor.zip`
-3. Unzip and move the bundled `番薯Monitor.app` to `Applications`
-4. Grant Accessibility permission on first launch
-
-If macOS blocks the unsigned app, run:
+GitHub Releases contain version notes and source only; they do not provide installable binaries. Clone the repository and run:
 
 ```bash
-sudo xattr -cr /Applications/番薯Monitor.app
+./script/build_and_run.sh --verify
 ```
+
+The script builds and launches a local app using Xcode's Sign to Run Locally (ad hoc) identity. This is for local use only and is not Developer ID signing or Apple notarization.
 
 ## Build
 

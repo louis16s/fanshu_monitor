@@ -76,6 +76,9 @@ build_release() {
     -scheme "$SCHEME" \
     -configuration Release \
     -destination 'platform=macOS' \
+    CODE_SIGN_IDENTITY=- \
+    CODE_SIGNING_REQUIRED=YES \
+    CODE_SIGNING_ALLOWED=YES \
     build >"$BUILD_LOG" 2>&1 || {
       echo "Build failed. Recent log: $BUILD_LOG" >&2
       tail -80 "$BUILD_LOG" >&2

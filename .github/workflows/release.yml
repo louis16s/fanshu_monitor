@@ -1,4 +1,4 @@
-name: Release
+name: Source Release
 
 on:
   push:
@@ -6,93 +6,28 @@ on:
       - 'v*'
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: source-release-${{ github.ref }}
   cancel-in-progress: false
 
+permissions:
+  contents: write
+
 jobs:
-  build-and-release:
-    name: Build and release
+  verify-and-release:
+    name: Verify and publish source-only release
     runs-on: xcode-27
-    env:
-      APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
-      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-      APPLE_NOTARY_PRIVATE_KEY: ${{ secrets.APPLE_NOTARY_PRIVATE_KEY }}
-      APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
-      APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
-    permissions:
-      contents: write
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
 
-      - name: Select toolchain
+      - name: Verify toolchain
         run: |
           set -euo pipefail
-          sw_vers
           xcodebuild -version
-          xcode_major="$(xcodebuild -version | awk 'NR == 1 { sub(/\..*/, "", $2); print $2 }')"
-          test "$xcode_major" = '27'
-          test "$(sw_vers -productVersion | cut -d. -f1)" = '27'
-          test "$(xcrun --sdk macosx --show-sdk-version | cut -d. -f1)" = '27'
-
-      - name: Import Developer ID certificate
-        run: |
-          set -euo pipefail
-          if [[ -z "${APPLE_CERTIFICATE_P12:-}" || -z "${APPLE_CERTIFICATE_PASSWORD:-}" || -z "${APPLE_NOTARY_PRIVATE_KEY:-}" || -z "${APPLE_NOTARY_KEY_ID:-}" || -z "${APPLE_NOTARY_ISSUER_ID:-}" ]]; then
-            echo "::error::Apple signing secrets are required; refusing to publish an unsigned release."
-            exit 1
-          fi
-
-          for variable in \
-            APPLE_CERTIFICATE_P12 \
-            APPLE_CERTIFICATE_PASSWORD \
-            APPLE_NOTARY_PRIVATE_KEY \
-            APPLE_NOTARY_KEY_ID \
-            APPLE_NOTARY_ISSUER_ID; do
-            if [[ -z "${!variable:-}" ]]; then
-              echo "::error::Missing required release secret: ${variable}"
-              exit 1
-            fi
-          done
-
-          keychain_path="${RUNNER_TEMP}/fanshu-signing.keychain-db"
-          keychain_password="$(openssl rand -hex 24)"
-          certificate_path="${RUNNER_TEMP}/developer-id.p12"
-          notary_key_path="${RUNNER_TEMP}/AuthKey_${APPLE_NOTARY_KEY_ID}.p8"
-
-          printf '%s' "${APPLE_CERTIFICATE_P12}" | base64 -D > "${certificate_path}"
-          printf '%s' "${APPLE_NOTARY_PRIVATE_KEY}" > "${notary_key_path}"
-          chmod 600 "${certificate_path}" "${notary_key_path}"
-
-          security create-keychain -p "${keychain_password}" "${keychain_path}"
-          security set-keychain-settings -lut 21600 "${keychain_path}"
-          security unlock-keychain -p "${keychain_password}" "${keychain_path}"
-          security import "${certificate_path}" \
-            -k "${keychain_path}" \
-            -P "${APPLE_CERTIFICATE_PASSWORD}" \
-            -T /usr/bin/codesign \
-            -T /usr/bin/security
-          security set-key-partition-list \
-            -S apple-tool:,apple:,codesign: \
-            -s \
-            -k "${keychain_password}" \
-            "${keychain_path}"
-          security list-keychains -d user -s "${keychain_path}"
-
-          signing_identity="$(
-            security find-identity -v -p codesigning "${keychain_path}" |
-              sed -n 's/.*"\(Developer ID Application:.*\)"/\1/p' |
-              head -n 1
-          )"
-          test -n "${signing_identity}"
-          {
-            echo "SIGNING_IDENTITY=${signing_identity}"
-            echo "SIGNING_KEYCHAIN=${keychain_path}"
-            echo "NOTARY_KEY_PATH=${notary_key_path}"
-            echo "RELEASE_SIGNED=true"
-          } >> "${GITHUB_ENV}"
+          test "$(xcodebuild -version | awk 'NR == 1 { sub(/\..*/, "", $2); print $2 }')" = 27
+          test "$(sw_vers -productVersion | cut -d. -f1)" = 27
 
       - name: Verify tag matches app version
         env:
@@ -101,182 +36,29 @@ jobs:
           set -euo pipefail
           tag_version="${TAG_NAME#v}"
           app_version="$(
-            xcodebuild \
-              -project '番薯monitor.xcodeproj' \
-              -scheme '番薯Monitor' \
-              -configuration Release \
-              -showBuildSettings |
+            xcodebuild -project '番薯monitor.xcodeproj' -scheme '番薯Monitor' \
+              -configuration Release -showBuildSettings |
               awk '/ MARKETING_VERSION = / { print $3; exit }'
           )"
           test -n "$app_version"
-          if [[ "$tag_version" != "$app_version" ]]; then
-            echo "Tag version ${tag_version} does not match MARKETING_VERSION ${app_version}" >&2
-            exit 1
-          fi
+          test "$tag_version" = "$app_version"
 
       - name: Run tests
         run: |
-          set +e
-          set -uo pipefail
-          mkdir -p build
-          xcodebuild \
-            -project '番薯monitor.xcodeproj' \
-            -scheme '番薯Monitor' \
-            -configuration Debug \
-            -destination 'platform=macOS,arch=arm64' \
-            -parallel-testing-enabled NO \
-            -only-testing:FanshuMonitorTests \
-            CODE_SIGNING_ALLOWED=NO \
-            test 2>&1 | tee build/test.log
-          test_status="${PIPESTATUS[0]}"
-          if [[ "$test_status" -ne 0 ]]; then
-            python3 - <<'PY'
-          from pathlib import Path
+          xcodebuild -project '番薯monitor.xcodeproj' -scheme '番薯Monitor' \
+            -configuration Debug -destination 'platform=macOS,arch=arm64' \
+            -parallel-testing-enabled NO -only-testing:FanshuMonitorTests \
+            CODE_SIGNING_ALLOWED=NO test
 
-          lines = Path("build/test.log").read_text(errors="replace").splitlines()
-          markers = (" error:", "failed", "failure", "Testing failed", "TEST FAILED")
-          selected = [line.strip() for line in lines if any(marker.lower() in line.lower() for marker in markers)]
-          summary = " | ".join(selected[-20:])[-6000:] or "xcodebuild test failed without a matching summary line"
-          summary = summary.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-          print(f"::error file=.github/workflows/release.yml,line=49::{summary}")
-          PY
-            exit "$test_status"
-          fi
-
-      - name: Build Release app
+      - name: Build locally runnable ad-hoc signed app
         run: |
-          set -euo pipefail
-          xcodebuild \
-            -project '番薯monitor.xcodeproj' \
-            -target FanshuMonitorDirect \
-            -configuration Release \
-            CODE_SIGNING_ALLOWED=NO \
-            analyze
-          xcodebuild \
-            -project '番薯monitor.xcodeproj' \
-            -scheme '番薯Monitor' \
-            -configuration Release \
-            -destination 'generic/platform=macOS' \
-            -archivePath 'build/番薯Monitor.xcarchive' \
-            CODE_SIGN_IDENTITY='-' \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_ALLOWED=NO \
-            archive
+          xcodebuild -project '番薯monitor.xcodeproj' -scheme '番薯Monitor' \
+            -configuration Release -destination 'generic/platform=macOS' \
+            CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=YES CODE_SIGNING_ALLOWED=YES build
 
-      - name: Sign, notarize, and package
-        run: |
-          set -euo pipefail
-          APP_PATH='build/番薯Monitor.xcarchive/Products/Applications/番薯Monitor.app'
-          test -d "$APP_PATH"
-
-          codesign \
-              --force \
-              --options runtime \
-              --timestamp \
-              --keychain "${SIGNING_KEYCHAIN}" \
-              --sign "${SIGNING_IDENTITY}" \
-              "$APP_PATH"
-          codesign --verify --deep --strict --verbose=2 "$APP_PATH"
-
-          mkdir -p build/release
-          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" 'build/release/notarization-upload.zip'
-          xcrun notarytool submit 'build/release/notarization-upload.zip' \
-              --key "${NOTARY_KEY_PATH}" \
-              --key-id "${APPLE_NOTARY_KEY_ID}" \
-              --issuer "${APPLE_NOTARY_ISSUER_ID}" \
-              --wait
-          xcrun stapler staple "$APP_PATH"
-          xcrun stapler validate "$APP_PATH"
-          spctl --assess --type execute --verbose=4 "$APP_PATH"
-
-          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" 'build/release/FanshuMonitor.zip'
-          if [[ -f 'build/release/notarization-upload.zip' ]]; then
-            rm 'build/release/notarization-upload.zip'
-          fi
-          (
-            cd build/release
-            shasum -a 256 'FanshuMonitor.zip' > 'checksums.txt'
-          )
-          ls -lh build/release
-
-      - name: Remove temporary signing keychain
-        if: always()
-        run: |
-          if [[ -n "${SIGNING_KEYCHAIN:-}" ]]; then
-            security delete-keychain "${SIGNING_KEYCHAIN}" || true
-          fi
-
-      - name: Create release manifest
-        env:
-          RELEASE_VERSION: ${{ github.ref_name }}
-          SOURCE_COMMIT: ${{ github.sha }}
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import hashlib
-          import json
-          import os
-          from pathlib import Path
-
-          artifact = Path("build/release/FanshuMonitor.zip")
-          manifest = {
-              "schema": 1,
-              "product": "番薯Monitor",
-              "version": os.environ["RELEASE_VERSION"].removeprefix("v"),
-              "sourceCommit": os.environ["SOURCE_COMMIT"],
-              "signed": os.environ.get("RELEASE_SIGNED", "false") == "true",
-              "artifact": {
-                  "name": artifact.name,
-                  "sha256": hashlib.sha256(artifact.read_bytes()).hexdigest(),
-              },
-          }
-          Path("build/release/release-manifest.json").write_text(
-              json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
-              encoding="utf-8",
-          )
-          PY
-
-      - name: Remove old release assets
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          release_api="https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/${GITHUB_REF_NAME}"
-          release_json="$(mktemp)"
-          if ! curl -fsSL \
-            -H "Authorization: Bearer ${GITHUB_TOKEN}" \
-            -H "Accept: application/vnd.github+json" \
-            "$release_api" > "$release_json"; then
-            echo "No existing release assets to remove."
-            exit 0
-          fi
-
-          python3 - "$release_json" <<'PY' | while read -r asset_id asset_name; do
-          import json
-          import sys
-
-          with open(sys.argv[1], "r", encoding="utf-8") as handle:
-              release = json.load(handle)
-
-          for asset in release.get("assets", []):
-              print(asset["id"], asset["name"])
-          PY
-            echo "Deleting old asset: ${asset_name}"
-            curl -fsSL -X DELETE \
-              -H "Authorization: Bearer ${GITHUB_TOKEN}" \
-              -H "Accept: application/vnd.github+json" \
-              "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/assets/${asset_id}"
-          done
-
-      - name: Create release and upload assets
+      - name: Create source-only release
         uses: softprops/action-gh-release@b4309332981a82ec1c5618f44dd2e27cc8bfbfda # v3.0.0
         with:
-          files: |
-            build/release/FanshuMonitor.zip
-            build/release/checksums.txt
-            build/release/release-manifest.json
-          fail_on_unmatched_files: true
           body_path: docs/RELEASE_NOTES.md
           generate_release_notes: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          fail_on_unmatched_files: false

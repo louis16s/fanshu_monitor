@@ -52,18 +52,15 @@
   <img src="docs/images/site-preview.png" width="900" alt="番薯Monitor 官网与动态面板预览">
 </p>
 
-## 安装
+## 本机运行
 
-1. 打开 [Releases](https://github.com/louis16s/fanshu_monitor/releases)
-2. 下载最新版本的 `FanshuMonitor.zip`
-3. 解压后将里面的 `番薯Monitor.app` 移到 `Applications`
-4. 首次启动后授予辅助功能权限
-
-如果 macOS 因未公证而阻止打开，可以执行：
+GitHub Releases 仅用于版本说明和源码，不提供可直接安装的二进制文件。克隆仓库后，在项目目录运行：
 
 ```bash
-sudo xattr -cr /Applications/番薯Monitor.app
+./script/build_and_run.sh --verify
 ```
+
+脚本会以 Xcode 的 Sign to Run Locally（ad hoc）方式签名、构建并启动本机版本。此签名仅适合本机自用，不代表 Developer ID 签名或 Apple 公证。
 
 ## 构建
 
