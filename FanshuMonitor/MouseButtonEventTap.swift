@@ -12,6 +12,7 @@ final class MouseButtonEventTap {
     private let stopOverride: (() -> Void)?
     private let executeAction: (MouseButtonMapping) -> Bool
     private var consumedButtons: Set<Int64> = []
+    private var attemptedAutomaticRecovery = false
 
     init(settings: MonitorSettings, permissionProvider: @escaping () -> Bool = { AXIsProcessTrusted() },
          startOverride: (() -> Bool)? = nil, stopOverride: (() -> Void)? = nil,
@@ -91,6 +92,7 @@ final class MouseButtonEventTap {
     }
 
     func stop() {
+        attemptedAutomaticRecovery = false
         consumedButtons.removeAll()
         if isRunning { stopOverride?() }
         isRunning = false
@@ -128,6 +130,7 @@ final class MouseButtonEventTap {
             return Unmanaged.passUnretained(event)
         }
         let buttonNumber = event.getIntegerValueField(.mouseEventButtonNumber)
+        attemptedAutomaticRecovery = false
         if type == .otherMouseUp {
             return consumedButtons.remove(buttonNumber) != nil ? nil : Unmanaged.passUnretained(event)
         }
@@ -166,11 +169,13 @@ final class MouseButtonEventTap {
             if let userInfo {
                 let tap = Unmanaged<MouseButtonEventTap>.fromOpaque(userInfo).takeUnretainedValue()
                 tap.consumedButtons.removeAll()
-                if let eventTap = tap.eventTap {
-                    // Leave the input path open after a timeout. Activation or
-                    // an explicit settings refresh can safely recreate it.
-                    CGEvent.tapEnable(tap: eventTap, enable: false)
-                    AppLogger.mouse.error("Mouse button tap disabled by system; waiting for activation to retry")
+                if let eventTap = tap.eventTap, !tap.attemptedAutomaticRecovery {
+                    tap.attemptedAutomaticRecovery = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak tap] in
+                        guard let tap, tap.settings?.mouseControlEnabled == true,
+                              tap.eventTap === eventTap, CFMachPortIsValid(eventTap) else { return }
+                        CGEvent.tapEnable(tap: eventTap, enable: true)
+                    }
                 }
             }
             return Unmanaged.passUnretained(event)

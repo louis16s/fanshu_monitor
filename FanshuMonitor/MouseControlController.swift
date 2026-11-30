@@ -142,7 +142,8 @@ final class MouseControlController: ObservableObject {
                 self.deviceStatus = .deviceReady
                 self.syncInputListeners()
             } else {
-                self.suspendDeviceWork(status: .waitingForDevice)
+                self.deviceStatus = .waitingForDevice
+                self.syncInputListeners()
             }
         }
     }
@@ -202,6 +203,7 @@ final class MouseControlController: ObservableObject {
         guard settings?.mouseControlEnabled == true else { return }
         isMousePresent = isPresent
         if isPresent {
+            syncInputListeners()
             refresh(readDPI: !(settings?.mouseDPIOnDemandEnabled ?? true))
         } else {
             suspendDeviceWork(status: .waitingForDevice)
@@ -221,8 +223,7 @@ final class MouseControlController: ObservableObject {
                 return
             }
             guard isPresent else { return }
-            self.isMousePresent = true
-            self.refresh(readDPI: !(self.settings?.mouseDPIOnDemandEnabled ?? true))
+            self.mousePresenceDidChange(true)
         }
     }
 
@@ -231,7 +232,7 @@ final class MouseControlController: ObservableObject {
         let devicePresent = device != nil
         guard MouseInputListenerPolicy.shouldRunEventTap(
             mouseControlEnabled: mouseControlEnabled,
-            devicePresent: devicePresent
+            devicePresent: isMousePresent
         ) else {
             eventTap?.stop()
             hidButtonListener?.stop()
