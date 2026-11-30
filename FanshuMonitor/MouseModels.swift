@@ -128,10 +128,9 @@ struct LogitechMouseDevice: Identifiable, Equatable {
 
 enum MouseInputListenerPolicy {
     static func shouldRunEventTap(
-        mouseControlEnabled: Bool,
-        devicePresent: Bool
+        mouseControlEnabled: Bool
     ) -> Bool {
-        mouseControlEnabled && devicePresent
+        mouseControlEnabled
     }
 
     static func shouldRunHIDPPGesture(

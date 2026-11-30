@@ -835,16 +835,10 @@ struct FanshuMonitorTests {
 
     @Test func standardMouseButtonsDoNotDependOnHIDPPDetection() {
         #expect(MouseInputListenerPolicy.shouldRunEventTap(
-            mouseControlEnabled: true,
-            devicePresent: true
+            mouseControlEnabled: true
         ))
         #expect(!MouseInputListenerPolicy.shouldRunEventTap(
-            mouseControlEnabled: true,
-            devicePresent: false
-        ))
-        #expect(!MouseInputListenerPolicy.shouldRunEventTap(
-            mouseControlEnabled: false,
-            devicePresent: true
+            mouseControlEnabled: false
         ))
         #expect(!MouseInputListenerPolicy.shouldRunHIDPPGesture(
             mouseControlEnabled: true,

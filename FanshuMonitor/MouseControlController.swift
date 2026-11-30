@@ -231,8 +231,7 @@ final class MouseControlController: ObservableObject {
         let mouseControlEnabled = settings?.mouseControlEnabled == true
         let devicePresent = device != nil
         guard MouseInputListenerPolicy.shouldRunEventTap(
-            mouseControlEnabled: mouseControlEnabled,
-            devicePresent: isMousePresent
+            mouseControlEnabled: mouseControlEnabled
         ) else {
             eventTap?.stop()
             hidButtonListener?.stop()
