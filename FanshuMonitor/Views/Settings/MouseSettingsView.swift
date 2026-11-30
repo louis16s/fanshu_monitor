@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import Combine
 import SwiftUI
 
@@ -21,6 +22,19 @@ struct MouseSettingsView: View {
                     title: localized("mouse.device.current"),
                     subtitle: controller.combinedStatusLine(locale: settings.languagePreference.locale ?? .current)
                 ) {
+                    if controller.buttonTapNeedsAttention {
+                        Button(String(localized: "settings.authorize")) {
+                            if !AXIsProcessTrusted() {
+                                _ = AXIsProcessTrustedWithOptions(
+                                    ["AXTrustedCheckOptionPrompt": true] as CFDictionary
+                                )
+                            } else if !CGPreflightListenEventAccess() {
+                                _ = CGRequestListenEventAccess()
+                            }
+                            controller.refreshButtonTapIfPossible()
+                        }
+                        .disabled(!settings.mouseControlEnabled)
+                    }
                     Button {
                         controller.refresh()
                     } label: {
@@ -64,6 +78,7 @@ struct MouseSettingsView: View {
             }
         }
         .onAppear {
+            controller.refreshButtonTapIfPossible()
             if settings.mouseDPIOnDemandEnabled {
                 controller.refreshIfNeeded()
             }

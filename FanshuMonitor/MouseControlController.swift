@@ -7,6 +7,7 @@ final class MouseControlController: ObservableObject {
     @Published private(set) var device: LogitechMouseDevice?
     @Published private var deviceStatus: MouseDeviceStatus = .disabled
     @Published private var buttonStatus: MouseButtonListenerStatus = .disabled
+    var buttonTapNeedsAttention: Bool { buttonStatus == .waitingForAccessibility }
     @Published private(set) var isApplyingDPI = false
     func combinedStatusLine(locale: Locale) -> String {
         guard settings?.mouseControlEnabled == true else {
@@ -105,6 +106,7 @@ final class MouseControlController: ObservableObject {
 
     func refresh() {
         guard settings?.mouseControlEnabled == true else { return }
+        syncInputListeners()
         deviceStatus = .detecting
         if isMousePresent {
             refresh(readDPI: true)
