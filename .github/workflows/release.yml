@@ -41,9 +41,8 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -z "${APPLE_CERTIFICATE_P12:-}" || -z "${APPLE_CERTIFICATE_PASSWORD:-}" || -z "${APPLE_NOTARY_PRIVATE_KEY:-}" || -z "${APPLE_NOTARY_KEY_ID:-}" || -z "${APPLE_NOTARY_ISSUER_ID:-}" ]]; then
-            echo "::warning::Apple signing secrets are not configured; the release will contain an unsigned build."
-            echo "RELEASE_SIGNED=false" >> "${GITHUB_ENV}"
-            exit 0
+            echo "::error::Apple signing secrets are required; refusing to publish an unsigned release."
+            exit 1
           fi
 
           for variable in \
@@ -170,31 +169,25 @@ jobs:
           APP_PATH='build/番薯Monitor.xcarchive/Products/Applications/番薯Monitor.app'
           test -d "$APP_PATH"
 
-          if [[ "${RELEASE_SIGNED:-false}" == "true" ]]; then
-            codesign \
+          codesign \
               --force \
               --options runtime \
               --timestamp \
               --keychain "${SIGNING_KEYCHAIN}" \
               --sign "${SIGNING_IDENTITY}" \
               "$APP_PATH"
-            codesign --verify --deep --strict --verbose=2 "$APP_PATH"
-          else
-            echo "::warning::Skipping signing and notarization because Apple signing secrets are unavailable."
-          fi
+          codesign --verify --deep --strict --verbose=2 "$APP_PATH"
 
           mkdir -p build/release
-          if [[ "${RELEASE_SIGNED:-false}" == "true" ]]; then
-            ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" 'build/release/notarization-upload.zip'
-            xcrun notarytool submit 'build/release/notarization-upload.zip' \
+          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" 'build/release/notarization-upload.zip'
+          xcrun notarytool submit 'build/release/notarization-upload.zip' \
               --key "${NOTARY_KEY_PATH}" \
               --key-id "${APPLE_NOTARY_KEY_ID}" \
               --issuer "${APPLE_NOTARY_ISSUER_ID}" \
               --wait
-            xcrun stapler staple "$APP_PATH"
-            xcrun stapler validate "$APP_PATH"
-            spctl --assess --type execute --verbose=4 "$APP_PATH"
-          fi
+          xcrun stapler staple "$APP_PATH"
+          xcrun stapler validate "$APP_PATH"
+          spctl --assess --type execute --verbose=4 "$APP_PATH"
 
           ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" 'build/release/FanshuMonitor.zip'
           if [[ -f 'build/release/notarization-upload.zip' ]]; then
