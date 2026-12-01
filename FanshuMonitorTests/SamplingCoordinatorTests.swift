@@ -101,6 +101,23 @@ struct SamplingCoordinatorTests {
         #expect((measuredCPU?.value ?? -1) >= 0 && (measuredCPU?.value ?? 101) <= 100)
     }
 
+    @Test func cancelledResidencyRequestCannotUnloadCurrentWorkers() async {
+        let coordinator = SamplingCoordinator()
+        _ = await coordinator.sampleModule(
+            kind: .memory, previous: nil, enabledMetricIDs: [], panelVisible: true
+        )
+
+        let cancelledRequest = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            await coordinator.retainSamplers(for: [], requestID: 2)
+        }
+        await cancelledRequest.value
+        #expect(await coordinator.loadedSamplerKinds() == [.memory])
+
+        await coordinator.retainSamplers(for: [], requestID: 3)
+        #expect(await coordinator.loadedSamplerKinds().isEmpty)
+    }
+
     @Test func staleResidencyRequestCannotUnloadCurrentWorkers() async {
         let coordinator = SamplingCoordinator()
         _ = await coordinator.sampleModule(

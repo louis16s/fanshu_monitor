@@ -15,7 +15,7 @@ actor SamplingCoordinator {
         for visibleKinds: Set<MonitorKind>,
         requestID: UInt64
     ) async {
-        guard requestID >= latestResidencyRequestID else { return }
+        guard !Task.isCancelled, requestID >= latestResidencyRequestID else { return }
         latestResidencyRequestID = requestID
         workers = workers.filter { visibleKinds.contains($0.key) }
         guard !visibleKinds.contains(.codex), let sampler = codexSampler else { return }
