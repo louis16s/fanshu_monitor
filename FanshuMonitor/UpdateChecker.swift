@@ -106,10 +106,9 @@ final class UpdateChecker {
                     return false
                 }
 
-                let releaseData: Data
                 if httpResponse.statusCode == 304 {
                     guard let cachedData = defaults.data(forKey: Self.releasePayloadKey),
-                          (try? validatedState(from: cachedData)) != nil else {
+                          let cachedState = try? validatedState(from: cachedData) else {
                         defaults.removeObject(forKey: Self.releasePayloadKey)
                         defaults.removeObject(forKey: Self.releaseETagKey)
                         defaults.removeObject(forKey: Self.lastAutomaticCheckKey)
@@ -120,17 +119,18 @@ final class UpdateChecker {
                         reportFailure(String(localized: "update.parse-failed"))
                         return false
                     }
-                    releaseData = cachedData
-                } else if (200...299).contains(httpResponse.statusCode) {
-                    releaseData = data
-                } else {
+                    defaults.set(now(), forKey: Self.releaseFetchedAtKey)
+                    setStableState(cachedState)
+                    return true
+                }
+                guard (200...299).contains(httpResponse.statusCode) else {
                     reportFailure(failureMessage(for: response, data: data))
                     return false
                 }
 
                 let newState: UpdateCheckState
                 do {
-                    newState = try validatedState(from: releaseData)
+                    newState = try validatedState(from: data)
                 } catch ValidationError.invalidVersion {
                     reportFailure(String(localized: "update.version-parse-failed"))
                     return false
@@ -138,13 +138,11 @@ final class UpdateChecker {
                     reportFailure(String(localized: "update.parse-failed"))
                     return false
                 }
-                if httpResponse.statusCode != 304 {
-                    defaults.set(releaseData, forKey: Self.releasePayloadKey)
-                    if let etag = httpResponse.value(forHTTPHeaderField: "ETag"), !etag.isEmpty {
-                        defaults.set(etag, forKey: Self.releaseETagKey)
-                    } else {
-                        defaults.removeObject(forKey: Self.releaseETagKey)
-                    }
+                defaults.set(data, forKey: Self.releasePayloadKey)
+                if let etag = httpResponse.value(forHTTPHeaderField: "ETag"), !etag.isEmpty {
+                    defaults.set(etag, forKey: Self.releaseETagKey)
+                } else {
+                    defaults.removeObject(forKey: Self.releaseETagKey)
                 }
                 defaults.set(now(), forKey: Self.releaseFetchedAtKey)
                 setStableState(newState)
@@ -155,11 +153,6 @@ final class UpdateChecker {
             reportFailure(String(localized: "update.network-error"))
             return false
         }
-    }
-
-    func reset() {
-        state = .idle
-        lastError = nil
     }
 
     private func setStableState(_ newState: UpdateCheckState) {
