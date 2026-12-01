@@ -10,7 +10,7 @@
 4. UI 启动冒烟测试
 5. Direct app Release 静态分析
 
-UI 测试失败时会保留 `.xcresult` 和日志，方便定位启动、权限提示或菜单栏应用退出问题
+UI 测试失败时会保留 `.xcresult` 和日志。当前冒烟用例检查应用能否启动并附上截图，尚不覆盖菜单栏点击、面板展开、设置打开或硬件快捷键
 
 ## 本地验证
 
@@ -35,9 +35,11 @@ xcodebuild \
   test
 ```
 
-UI runner 需要当前用户允许 Xcode 或 `FanshuMonitorUITests-Runner` 使用辅助功能和自动化控制。若本机没有该权限，测试会在启动阶段超时；这属于测试环境权限失败，不代表应用逻辑测试失败。GitHub Actions 使用临时 ad hoc 签名执行同一条 UI 冒烟路径
+在已解锁的桌面会话中运行 UI 测试，并由当前用户完成 macOS 弹出的系统认证。若报告 `The test runner failed to initialize for UI testing` 和认证取消，先完成认证再重跑；这表示用例未执行，不是应用断言失败。GitHub Actions 使用临时 ad hoc 签名执行同一条 UI 冒烟路径
 
 真实硬件验证使用 `./script/build_and_run.sh --verify`，不会把测试版应用复制到系统应用目录
+
+本机采用 ad hoc 签名，代码变化后的新构建可能需要重新授予辅助功能权限。在「系统设置 → 隐私与安全性 → 辅助功能」中选择当前运行的 `outputs/番薯Monitor.app`；必要时移除旧条目、重新添加并重启 App。先确认日志出现 `Mouse button tap started`，再在文本编辑器实际测试前进键复制和后退键粘贴。监听启动不等于实体按键已通过验证
 
 ## 硬件回归矩阵
 
