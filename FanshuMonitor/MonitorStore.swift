@@ -718,7 +718,7 @@ final class MonitorStore: ObservableObject {
     private func configureSamplingTimer() {
         timerCancellable?.cancel()
         timerCancellable = nil
-        guard isPanelVisible || !activeSamplingKinds.isEmpty else {
+        guard !activeSamplingKinds.isEmpty else {
             return
         }
         let interval = refreshSchedule.timerInterval(panelVisible: isPanelVisible)
