@@ -60,7 +60,7 @@ GitHub Releases contain version notes and source only; they do not provide insta
 ./script/build_and_run.sh --verify
 ```
 
-The script builds and launches a local app using Xcode's Sign to Run Locally (ad hoc) identity. This is for local use only and is not Developer ID signing or Apple notarization.
+The script builds and launches a local app. It uses the `Fanshu Monitor Local Code Signing` certificate when installed, or ad hoc signing otherwise. Local signing is not Developer ID signing or Apple notarization.
 
 ## Build
 

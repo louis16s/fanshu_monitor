@@ -6,7 +6,7 @@ Current [GitHub Releases](https://github.com/louis16s/fanshu_monitor/releases) p
 
 ## Release Trust
 
-The local build uses Xcode's Sign to Run Locally (ad hoc). This is not Developer ID signing or Apple notarization. You can inspect the signature and check its integrity from the repository directory:
+Local builds reuse the `Fanshu Monitor Local Code Signing` identity when installed, or use ad hoc signing otherwise. Set `FANSHU_SIGNING_IDENTITY` to select a different local identity (or `-` for ad hoc). Keep the private key in the local Keychain. Switching identities can require granting Accessibility again. Neither method provides Developer ID signing or Apple notarization. Inspect the signature from the repository directory:
 
 ```bash
 codesign -dv --verbose=2 ../outputs/番薯Monitor.app

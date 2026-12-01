@@ -60,7 +60,7 @@ GitHub Releases 仅用于版本说明和源码，不提供可直接安装的二�
 ./script/build_and_run.sh --verify
 ```
 
-脚本会以 Xcode 的 Sign to Run Locally（ad hoc）方式签名、构建并启动本机版本。此签名仅适合本机自用，不代表 Developer ID 签名或 Apple 公证。
+脚本会构建并启动本机版本。已配置 `Fanshu Monitor Local Code Signing` 证书的 Mac 会复用该证书，其余机器使用 ad hoc 签名。本机签名不等同于 Developer ID 签名或 Apple 公证。
 
 ## 构建
 

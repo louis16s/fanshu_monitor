@@ -13,6 +13,7 @@ APP_BUNDLE="$OUTPUTS_DIR/$APP_NAME.app"
 ZIP_PATH="$OUTPUTS_DIR/$APP_NAME.zip"
 BUILD_LOG="${TMPDIR:-/tmp}/fanshu-monitor-xcodebuild.log"
 APP_EXECUTABLE="$APP_BUNDLE/Contents/MacOS/$APP_NAME"
+LOCAL_CERTIFICATE="Fanshu Monitor Local Code Signing"
 STAGING_DIR=""
 OLD_APP_STAGED=0
 OLD_ZIP_STAGED=0
@@ -110,7 +111,12 @@ build_release() {
 
   local staged_app="$STAGING_DIR/$APP_NAME.app"
   local staged_zip="$STAGING_DIR/$APP_NAME.zip"
-  if [[ -d "$APP_BUNDLE" && -f "$ZIP_PATH" ]] &&
+  local signing_identity="${FANSHU_SIGNING_IDENTITY:-}"
+  if [[ -z "$signing_identity" ]] &&
+    security find-certificate -c "$LOCAL_CERTIFICATE" >/dev/null 2>&1; then
+    signing_identity="$LOCAL_CERTIFICATE"
+  fi
+  if [[ "${signing_identity:--}" == "-" && -d "$APP_BUNDLE" && -f "$ZIP_PATH" ]] &&
     diff -qr "$built_app" "$APP_BUNDLE" >/dev/null &&
     codesign --verify --deep --strict "$APP_BUNDLE"; then
     echo "Local build is unchanged; keeping the existing app and archive."
@@ -127,7 +133,22 @@ build_release() {
     echo "Built app version is missing" >&2
     exit 1
   }
+  if [[ "${signing_identity:--}" != "-" ]]; then
+    codesign --force --sign "$signing_identity" --timestamp=none \
+      --preserve-metadata=identifier,entitlements,flags "$staged_app"
+  fi
   codesign --verify --deep --strict "$staged_app"
+  if [[ "${signing_identity:--}" != "-" && -d "$APP_BUNDLE" && -f "$ZIP_PATH" ]] &&
+    codesign --verify --deep --strict "$APP_BUNDLE"; then
+    local staged_signature installed_signature
+    staged_signature="$(codesign -d -r- --verbose=4 "$staged_app" 2>&1 | awk '/^CDHash=|^designated =>/')"
+    installed_signature="$(codesign -d -r- --verbose=4 "$APP_BUNDLE" 2>&1 | awk '/^CDHash=|^designated =>/')"
+    if [[ "$staged_signature" == CDHash=* && "$staged_signature" == *"designated =>"* &&
+          "$staged_signature" == "$installed_signature" ]]; then
+      echo "Local build is unchanged; keeping the existing app and archive."
+      return
+    fi
+  fi
   (
     cd "$STAGING_DIR"
     ditto -c -k --sequesterRsrc --keepParent "$APP_NAME.app" "$APP_NAME.zip"
