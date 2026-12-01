@@ -139,9 +139,6 @@ build_release() {
        -o -name backups \) \
     -exec rm -rf -- {} +
   touch "$APP_BUNDLE"
-  xattr -dr com.apple.quarantine "$APP_BUNDLE" 2>/dev/null || true
-  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
-    -f -R -trusted "$APP_BUNDLE" 2>/dev/null || true
 }
 
 open_app() {

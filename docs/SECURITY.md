@@ -2,31 +2,15 @@
 
 ## Supported Releases
 
-Only assets published on the official [GitHub Releases](https://github.com/louis16s/fanshu_monitor/releases) page are supported.
-
-Each automated release includes `FanshuMonitor.zip`, `checksums.txt`, and `release-manifest.json`. The manifest binds the artifact SHA-256 to the release version and source commit. Verify the archive before opening it:
-
-```bash
-shasum -a 256 -c checksums.txt
-```
+Current [GitHub Releases](https://github.com/louis16s/fanshu_monitor/releases) provide source and release notes only. Build from the official repository using `./script/build_and_run.sh --verify`.
 
 ## Release Trust
 
-The release workflow requires Developer ID signing and Apple notarization. It refuses to publish an ad-hoc signed archive when release credentials are unavailable. Configure these encrypted GitHub Actions secrets before pushing a release tag:
-
-- `APPLE_CERTIFICATE_P12`: base64-encoded Developer ID Application certificate and private key
-- `APPLE_CERTIFICATE_PASSWORD`: password protecting the PKCS#12 archive
-- `APPLE_NOTARY_PRIVATE_KEY`: App Store Connect API private key contents
-- `APPLE_NOTARY_KEY_ID`: App Store Connect API key ID
-- `APPLE_NOTARY_ISSUER_ID`: App Store Connect issuer ID
-
-Successful releases are signed with Hardened Runtime, submitted to Apple's notary service, stapled, assessed with Gatekeeper, and published with checksums and a source manifest.
-
-Locally produced development builds can be inspected with:
+The local build uses Xcode's Sign to Run Locally (ad hoc). This is not Developer ID signing or Apple notarization. You can inspect the signature and check its integrity from the repository directory:
 
 ```bash
-codesign -dv --verbose=4 /Applications/番薯Monitor.app
-spctl --assess --type execute --verbose=4 /Applications/番薯Monitor.app
+codesign -dv --verbose=2 ../outputs/番薯Monitor.app
+codesign --verify --deep --strict ../outputs/番薯Monitor.app
 ```
 
 ## Permissions And Local Data
