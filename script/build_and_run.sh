@@ -43,10 +43,18 @@ cleanup_staging() {
       mv "$ZIP_PATH" "$STAGING_DIR/failed-new.zip" || true
     fi
     if [[ "$OLD_APP_STAGED" == 1 && -d "$STAGING_DIR/previous.app" ]]; then
-      mv "$STAGING_DIR/previous.app" "$APP_BUNDLE" || true
+      if [[ ! -e "$APP_BUNDLE" && ! -L "$APP_BUNDLE" ]]; then
+        mv "$STAGING_DIR/previous.app" "$APP_BUNDLE" || true
+      fi
     fi
     if [[ "$OLD_ZIP_STAGED" == 1 && -f "$STAGING_DIR/previous.zip" ]]; then
-      mv "$STAGING_DIR/previous.zip" "$ZIP_PATH" || true
+      if [[ ! -e "$ZIP_PATH" && ! -L "$ZIP_PATH" ]]; then
+        mv "$STAGING_DIR/previous.zip" "$ZIP_PATH" || true
+      fi
+    fi
+    if [[ -e "$STAGING_DIR/previous.app" || -e "$STAGING_DIR/previous.zip" ]]; then
+      echo "Rollback incomplete; previous artifacts preserved in: $STAGING_DIR" >&2
+      exit "$status"
     fi
   fi
   if [[ -n "$STAGING_DIR" && -d "$STAGING_DIR" ]]; then
