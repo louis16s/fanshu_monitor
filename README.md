@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://louis16s.github.io/fanshu_monitor/">官网</a> ·
-  <a href="https://github.com/louis16s/fanshu_monitor/releases">下载</a> ·
+  <a href="https://github.com/louis16s/fanshu_monitor/releases">版本</a> ·
   <a href="docs/README.en.md">English</a>
 </p>
 

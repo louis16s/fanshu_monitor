@@ -8,7 +8,7 @@ A macOS menu bar system monitor, external display controller, and scheduled lock
 
 <p align="center">
   <a href="https://louis16s.github.io/fanshu_monitor/">Website</a> ·
-  <a href="https://github.com/louis16s/fanshu_monitor/releases">Download</a> ·
+  <a href="https://github.com/louis16s/fanshu_monitor/releases">Releases</a> ·
   <a href="../README.md">中文</a>
 </p>
 
