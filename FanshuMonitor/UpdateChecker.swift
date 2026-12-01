@@ -239,23 +239,10 @@ final class UpdateChecker {
     }
 
     static func resolveDownloadURL(from release: GitHubRelease) -> URL? {
-        var hasInstallableAsset = false
-        if let assets = release.assets {
-            for asset in assets {
-                let name = asset.name.lowercased()
-                if name.hasSuffix(".dmg") || name.hasSuffix(".zip") {
-                    hasInstallableAsset = true
-                    if isOfficialReleaseURL(asset.browserDownloadURL, asset: true) {
-                        return asset.browserDownloadURL
-                    }
-                }
-            }
-        }
-        guard !hasInstallableAsset else { return nil }
-        return isOfficialReleaseURL(release.htmlURL, asset: false) ? release.htmlURL : nil
+        isOfficialReleaseURL(release.htmlURL) ? release.htmlURL : nil
     }
 
-    private static func isOfficialReleaseURL(_ url: URL, asset: Bool) -> Bool {
+    private static func isOfficialReleaseURL(_ url: URL) -> Bool {
         guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               components.scheme?.lowercased() == "https",
               components.host?.lowercased() == "github.com",
@@ -265,9 +252,9 @@ final class UpdateChecker {
         let encodedPath = components.percentEncodedPath.lowercased()
         guard !encodedPath.contains("%2f"), !encodedPath.contains("%5c") else { return false }
         let parts = components.path.split(separator: "/", omittingEmptySubsequences: false)
-        guard parts.count == (asset ? 7 : 6), parts[0].isEmpty,
+        guard parts.count == 6, parts[0].isEmpty,
               parts[1] == "louis16s", parts[2] == "fanshu_monitor", parts[3] == "releases",
-              parts[4] == (asset ? "download" : "tag"),
+              parts[4] == "tag",
               parts.dropFirst().allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." && !$0.contains("\\") }) else {
             return false
         }

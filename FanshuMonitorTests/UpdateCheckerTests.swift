@@ -412,7 +412,7 @@ struct UpdateCheckerTests {
         #expect(checker.state == .updateAvailable(
             latestVersion: "1.1.0",
             publishedAt: "2026-06-07T15:38:02Z",
-            downloadURL: assetURL,
+            downloadURL: URL(string: "https://github.com/louis16s/fanshu_monitor/releases/tag/v1.1.0")!,
             releaseNotes: nil
         ))
         #expect(standardDefaults.data(forKey: "updates.releasePayload") == standardReleasePayload)
@@ -569,12 +569,12 @@ struct UpdateCheckerTests {
         #expect(UpdateChecker.resolveDownloadURL(from: release) == releaseURL)
     }
 
-    @Test func validOfficialAssetAfterAnUntrustedCandidateIsStillFound() throws {
+    @Test func historicalInstallersAreIgnored() throws {
         let data = Data(#"{"tag_name":"v1.1.0","html_url":"https://github.com/louis16s/fanshu_monitor/releases/tag/v1.1.0","assets":[{"name":"first.zip","browser_download_url":"https://example.com/first.zip"},{"name":"FanshuMonitor.zip","browser_download_url":"https://github.com/louis16s/fanshu_monitor/releases/download/v1.1.0/FanshuMonitor.zip"}]}"#.utf8)
         let release = try JSONDecoder().decode(GitHubRelease.self, from: data)
 
         #expect(UpdateChecker.resolveDownloadURL(from: release)?.host == "github.com")
-        #expect(UpdateChecker.resolveDownloadURL(from: release)?.lastPathComponent == "FanshuMonitor.zip")
+        #expect(UpdateChecker.resolveDownloadURL(from: release)?.lastPathComponent == "v1.1.0")
     }
 
     @Test func expiredPayloadDoesNotEraseAutomaticCheckThrottle() async {
@@ -709,26 +709,24 @@ struct UpdateCheckerTests {
         "https://github.com/louis16s/fanshu_monitor/releases/tag/v1%2fother"
     ])
     func unsafeDownloadLinksAreRejectedByNetworkAndCache(_ url: String) async {
-        for asset in [false, true] {
-            let suffix = "unsafeURL.\(url.hashValue).\(asset)"
-            let defaults = isolatedDefaults(suffix)
-            defer { defaults.removePersistentDomain(forName: "FanshuMonitorTests.UpdateChecker.\(suffix)") }
-            let data = releaseData(url: url, asset: asset)
-            let release = try? JSONDecoder().decode(GitHubRelease.self, from: data)
-            #expect(release != nil)
-            if let release { #expect(UpdateChecker.resolveDownloadURL(from: release) == nil) }
-            defaults.set("https://api.github.com/repos/louis16s/fanshu_monitor/releases/latest", forKey: "updates.releaseSource")
-            defaults.set(data, forKey: "updates.releasePayload")
-            let checker = UpdateChecker(currentVersionProvider: { "1.0.0" }, defaults: defaults, dataLoader: { request in
-                (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["ETag": "unsafe"])!)
-            })
-            #expect(checker.state == .idle)
-            defaults.removeObject(forKey: "updates.releasePayload")
-            await checker.checkForUpdates()
-            #expect(checker.state == .failed(String(localized: "update.parse-failed")))
-            #expect(defaults.data(forKey: "updates.releasePayload") == nil)
-            #expect(defaults.string(forKey: "updates.releaseETag") == nil)
-        }
+        let suffix = "unsafeURL.\(url.hashValue)"
+        let defaults = isolatedDefaults(suffix)
+        defer { defaults.removePersistentDomain(forName: "FanshuMonitorTests.UpdateChecker.\(suffix)") }
+        let data = releaseData(url: url)
+        let release = try? JSONDecoder().decode(GitHubRelease.self, from: data)
+        #expect(release != nil)
+        if let release { #expect(UpdateChecker.resolveDownloadURL(from: release) == nil) }
+        defaults.set("https://api.github.com/repos/louis16s/fanshu_monitor/releases/latest", forKey: "updates.releaseSource")
+        defaults.set(data, forKey: "updates.releasePayload")
+        let checker = UpdateChecker(currentVersionProvider: { "1.0.0" }, defaults: defaults, dataLoader: { request in
+            (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["ETag": "unsafe"])!)
+        })
+        #expect(checker.state == .idle)
+        defaults.removeObject(forKey: "updates.releasePayload")
+        await checker.checkForUpdates()
+        #expect(checker.state == .failed(String(localized: "update.parse-failed")))
+        #expect(defaults.data(forKey: "updates.releasePayload") == nil)
+        #expect(defaults.string(forKey: "updates.releaseETag") == nil)
     }
 
     @Test(arguments: [false, true])
@@ -741,9 +739,7 @@ struct UpdateCheckerTests {
             (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         })
         await checker.checkForUpdates()
-        let expectedURL = URL(string: asset
-            ? "https://github.com/louis16s/fanshu_monitor/releases/download/v1.1.0/FanshuMonitor.zip"
-            : "https://github.com/louis16s/fanshu_monitor/releases/tag/v1.1.0")!
+        let expectedURL = URL(string: "https://github.com/louis16s/fanshu_monitor/releases/tag/v1.1.0")!
         #expect(checker.state == .updateAvailable(latestVersion: "1.1.0", publishedAt: nil,
                                                 downloadURL: expectedURL, releaseNotes: nil))
         #expect(UpdateChecker(currentVersionProvider: { "1.0.0" }, defaults: defaults).state == checker.state)

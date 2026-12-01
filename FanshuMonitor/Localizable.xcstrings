@@ -2495,13 +2495,13 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "下载更新"
+            "value": "查看版本"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Download Update"
+            "value": "View Release"
           }
         }
       }
