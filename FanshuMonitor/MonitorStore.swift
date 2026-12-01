@@ -183,15 +183,14 @@ final class MonitorStore: ObservableObject {
             }
             .store(in: &cancellables)
         settings.$ringSource
+            .removeDuplicates()
             .dropFirst()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
-                DispatchQueue.main.async {
-                    guard let self else { return }
-                    self.syncSamplerResidency()
-                    self.configureSamplingTimer()
-                    self.refreshMenuBarLoad()
-                }
+                guard let self else { return }
+                self.syncSamplerResidency()
+                self.configureSamplingTimer()
+                self.refreshMenuBarLoad()
             }
             .store(in: &cancellables)
         settings.$visibleKinds
@@ -391,6 +390,7 @@ final class MonitorStore: ObservableObject {
                 // belonging to a newer request for the same module.
                 guard requestGeneration == self.samplingGeneration else { return }
                 self.samplingTasks[kind] = nil
+                guard self.activeSamplingKinds.contains(kind) else { return }
                 if !Task.isCancelled, let module {
                     self.mergeSampledModule(module)
                     self.refreshSchedule.markRefreshed([kind], at: Date())
