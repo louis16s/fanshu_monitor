@@ -102,6 +102,12 @@ build_release() {
 
   local staged_app="$STAGING_DIR/$APP_NAME.app"
   local staged_zip="$STAGING_DIR/$APP_NAME.zip"
+  if [[ -d "$APP_BUNDLE" && -f "$ZIP_PATH" ]] &&
+    diff -qr "$built_app" "$APP_BUNDLE" >/dev/null &&
+    codesign --verify --deep --strict "$APP_BUNDLE"; then
+    echo "Local build is unchanged; keeping the existing app and archive."
+    return
+  fi
   ditto "$built_app" "$staged_app"
   [[ -x "$staged_app/Contents/MacOS/$APP_NAME" ]] || {
     echo "Built app executable is missing" >&2
@@ -142,8 +148,7 @@ build_release() {
 }
 
 open_app() {
-  stop_app
-  /usr/bin/open -n "$APP_BUNDLE"
+  /usr/bin/open "$APP_BUNDLE"
 }
 
 validate_mode
