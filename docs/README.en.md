@@ -16,31 +16,31 @@ A macOS menu bar system monitor, external display controller, and scheduled lock
 
 - Apple Silicon Mac
 - Minimum macOS version: macOS 26.0
-- Build and launch verified on macOS 27.0 with the Xcode 27 SDK
+- CI builds and tests on macOS 26/Xcode 26 and macOS 27/Xcode 27
 - External display brightness control requires a DDC/CI-capable display, cable, and connection path
-- F1/F2 takeover and mouse button mapping require Accessibility permission
+- F1/F2 takeover and mouse button mapping require Accessibility permission; some input-monitoring scenarios also require Input Monitoring permission
 
 ## Overview
 
-Fanshu Monitor is a lightweight menu bar app for CPU, GPU, memory, power, Codex quota, mouse, and display status. It routes F1/F2 brightness keys to the display under your pointer, controls compatible external displays through DDC, and can lock macOS directly on different schedules throughout the day.
+Fanshu Monitor is a persistent Mac menu bar status panel. It brings together CPU, GPU, unified memory, power, Codex limits, mouse, and display status; routes F1/F2 brightness keys according to the display under your pointer; and can lock macOS directly on a schedule.
 
 Current version: `0.3.4`
 
 ## Highlights
 
-- Menu bar panel for CPU, GPU, UMA, battery, Codex quota, and display state
+- Menu bar panel for CPU, GPU, unified memory, power, Codex limits, and display state
 - Optional animated power flow whose direction and line weight reflect adapter input, system load, and battery charging or discharge
 - macOS Shortcuts actions for reading live power flow and locking the screen immediately
 - External display brightness target follows the pointer
-- Built-in display brightness lightly syncs with the system value every 0.2 seconds
+- While the panel is visible, built-in display brightness lightly syncs with the system value every 0.2 seconds; relaunch reads the actual value without replaying historical dimming
 - Built-in and unsupported displays pass F1/F2 back to macOS
 - Display capability, DDC state, and unsupported reasons are shown per display
 - DDC failures are isolated per display with timeout circuit breaking and backoff
 - Scheduled locking supports custom ranges, next-day times, independent idle limits, and per-rule pause
-- Hidden modules stop sampling, and panel-closed refresh slows down
+- Hidden modules stop sampling; refresh slows when the panel is closed, and heavier features load on demand
 - Display discovery, heavy battery telemetry, and HID data load on demand
 - UMA panel shows the app's own memory footprint
-- Mouse settings support MX Anywhere 3S DPI reads, DPI apply, button mapping, and recorded custom shortcuts
+- Mouse enhancements currently support Logitech MX Anywhere 3S: DPI read/apply, button mapping, and recorded custom shortcuts
 - Codex shows plan, 5H and weekly quota, separate reset times, and every running conversation with its progress
 - About settings include update checks, project links, and reference project notes
 
@@ -62,6 +62,8 @@ GitHub Releases contain version notes and source only; they do not provide insta
 
 The script builds and launches a local app. It uses the `Fanshu Monitor Local Code Signing` certificate when installed, or ad hoc signing otherwise. Local signing is not Developer ID signing or Apple notarization.
 
+Grant Accessibility or Input Monitoring in **System Settings → Privacy & Security** only for features that need it. Changing the signing identity or app path may cause macOS to request permission again.
+
 ## Build
 
 Use the project script to build Release, refresh `outputs/番薯Monitor.app` and `outputs/番薯Monitor.zip`, then launch the new app:
@@ -77,6 +79,14 @@ Or build with Xcode directly:
 ```bash
 xcodebuild -project 番薯monitor.xcodeproj -scheme 番薯Monitor -configuration Release -destination 'platform=macOS' build
 ```
+
+## Codex Data and Privacy
+
+Reading Codex limits requires local Codex sign-in data and a request to ChatGPT's Codex usage service. Active task names and progress are read from local Codex session files and are not uploaded by Fanshu Monitor. You can disable the Codex module or its activity metric in Settings; the local proxy is off by default. See [Security](SECURITY.md) for data sources and access details.
+
+## Verification
+
+GitHub Actions runs unit tests, app and UI-test builds, UI smoke tests, and static analysis on macOS 26/Xcode 26 and macOS 27/Xcode 27. UI smoke tests do not cover physical displays, mouse hardware, or Accessibility behavior; see [Testing](TESTING.md) for hardware regression scenarios.
 
 ## Website Deployment
 
