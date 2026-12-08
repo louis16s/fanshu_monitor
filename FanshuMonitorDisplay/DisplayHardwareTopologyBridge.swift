@@ -41,15 +41,18 @@ final class DisplayHardwareTopologyMonitor {
     private let lastExternalServiceRemoved: @MainActor @Sendable () -> Void
     private var bridge: DisplayHardwareTopologyBridge?
     private var observationID = UUID()
-    private var verificationTask: Task<Void, Never>?
+    private(set) var verificationTask: Task<Void, Never>?
+    private let externalServiceCountOverride: (@MainActor @Sendable () async -> Int?)?
     private var isSystemSleeping = false
 
     init(
         topologyChanged: @escaping @MainActor @Sendable (DisplayHardwareTopologyEvent) -> Void,
-        lastExternalServiceRemoved: @escaping @MainActor @Sendable () -> Void
+        lastExternalServiceRemoved: @escaping @MainActor @Sendable () -> Void,
+        externalServiceCountOverride: (@MainActor @Sendable () async -> Int?)? = nil
     ) {
         self.topologyChanged = topologyChanged
         self.lastExternalServiceRemoved = lastExternalServiceRemoved
+        self.externalServiceCountOverride = externalServiceCountOverride
     }
 
     @discardableResult
@@ -75,7 +78,8 @@ final class DisplayHardwareTopologyMonitor {
     }
 
     func externalServiceCount() async -> Int? {
-        await bridge?.externalServiceCount()
+        if let externalServiceCountOverride { return await externalServiceCountOverride() }
+        return await bridge?.externalServiceCount()
     }
 
     func setSystemSleeping(_ sleeping: Bool) {
@@ -86,7 +90,7 @@ final class DisplayHardwareTopologyMonitor {
         }
     }
 
-    private func receive(_ event: DisplayHardwareTopologyEvent) {
+    func receive(_ event: DisplayHardwareTopologyEvent) {
         topologyChanged(event)
         switch event {
         case .externalServiceAdded:
@@ -121,7 +125,7 @@ final class DisplayHardwareTopologyMonitor {
         verificationTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(delay))
             guard !Task.isCancelled, let self else { return }
-            let count = await self.bridge?.externalServiceCount()
+            let count = await self.externalServiceCount()
             guard !Task.isCancelled else { return }
             self.verificationTask = nil
             guard count == 0, !self.isSystemSleeping else { return }

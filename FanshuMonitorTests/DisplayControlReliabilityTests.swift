@@ -4,6 +4,47 @@ import Foundation
 import Testing
 @testable import FanshuMonitor
 
+struct DisplayDisconnectVerificationTests {
+    @Test(arguments: [false, true])
+    @MainActor
+    func ignoresInFlightDisconnectAfterReplugOrSleep(sleeping: Bool) async throws {
+        let started = AsyncStream<Void>.makeStream()
+        let response = AsyncStream<Int>.makeStream()
+        var recoveries = 0
+        let monitor = DisplayHardwareTopologyMonitor(
+            topologyChanged: { _ in },
+            lastExternalServiceRemoved: { recoveries += 1 },
+            externalServiceCountOverride: {
+                await withCheckedContinuation { reply in
+                    Task.detached {
+                        started.continuation.yield(())
+                        var iterator = response.stream.makeAsyncIterator()
+                        reply.resume(returning: await iterator.next())
+                    }
+                }
+            }
+        )
+        defer {
+            started.continuation.finish()
+            response.continuation.finish()
+            monitor.stop()
+        }
+        monitor.receive(.externalServiceRemoved)
+        let verification = try #require(monitor.verificationTask)
+        var events = started.stream.makeAsyncIterator()
+        _ = await events.next()
+
+        if sleeping {
+            monitor.setSystemSleeping(true)
+        } else {
+            monitor.receive(.externalServiceAdded)
+        }
+        response.continuation.yield(0)
+        await verification.value
+        #expect(recoveries == 0)
+    }
+}
+
 struct DDCFaultRegistryTests {
     private let key = ControlKey(displayID: 1, control: .brightness)
 
