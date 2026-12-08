@@ -17,6 +17,7 @@ final class MonitorStore: ObservableObject {
         loadLevel: .idle
     )
     @Published var isPanelVisible = false
+    private var visiblePanelIDs: Set<UUID> = []
     let panelExpansionState: PanelExpansionState
     let displayController = DisplayControlController()
     private var brightnessKeyEventTap: BrightnessKeyEventTap?
@@ -503,8 +504,14 @@ final class MonitorStore: ObservableObject {
         modules.filter { settings.isVisible($0.kind) }
     }
 
-    func setPanelVisible(_ isVisible: Bool) {
+    func setPanelVisible(_ isVisible: Bool, for panelID: UUID) {
         if isVisible {
+            visiblePanelIDs.insert(panelID)
+        } else {
+            visiblePanelIDs.remove(panelID)
+        }
+
+        if !visiblePanelIDs.isEmpty {
             panelDidAppear()
         } else {
             panelDidDisappear()
