@@ -557,6 +557,22 @@ struct LockScreenPolicyTests {
         #expect(probe.keyboardRequests == 1)
     }
 
+    @Test @MainActor func cancelledLockAttemptDoesNotSendAnyLockRequest() async {
+        let probe = LockAttemptProbe()
+        let task = Task { @MainActor in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await LockScreenAttemptRunner.run(
+                timing: .standard,
+                requestNativeLock: { probe.nativeRequests += 1; return false },
+                requestKeyboardLock: { probe.keyboardRequests += 1; return true },
+                isScreenLocked: { false }
+            )
+        }
+        #expect(await task.value == .cancelled)
+        #expect(probe.nativeRequests == 0)
+        #expect(probe.keyboardRequests == 0)
+    }
+
     @Test @MainActor func cancellingLockAttemptPreventsDelayedKeyboardFallback() async {
         let probe = LockAttemptProbe()
         let task = Task { @MainActor in

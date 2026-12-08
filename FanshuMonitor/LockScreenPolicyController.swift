@@ -33,10 +33,11 @@ enum LockScreenAttemptRunner {
         isScreenLocked: @MainActor @Sendable () -> Bool,
         shouldContinue: @MainActor @Sendable () -> Bool = { true }
     ) async -> LockScreenAttemptResult {
-        guard shouldContinue() else { return .cancelled }
+        guard !Task.isCancelled, shouldContinue() else { return .cancelled }
         let nativeRequested = requestNativeLock()
         var keyboardRequested = false
         if !nativeRequested {
+            guard !Task.isCancelled, shouldContinue() else { return .cancelled }
             AppLogger.lockScreen.warning("Native lock service unavailable; trying keyboard fallback")
             keyboardRequested = requestKeyboardLock()
             if !keyboardRequested { return .failed }
