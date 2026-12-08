@@ -40,7 +40,7 @@ final class FanshuMonitorUITestsLaunchTests: XCTestCase {
         XCTAssertTrue(item.waitForExistence(timeout: 5))
         item.click()
 
-        let settings = app.buttons.matching(NSPredicate(format: "label IN %@", ["Settings", "设置"])).firstMatch
+        let settings = app.buttons["panel.settings.button"].firstMatch
         XCTAssertTrue(settings.waitForExistence(timeout: 5))
         settings.click()
 

@@ -91,6 +91,7 @@ struct MonitorPanelView: View {
             headerButton("gearshape", help: "panel.settings", theme: theme) {
                 SettingsWindowPresenter.open(openSettings)
             }
+            .accessibilityIdentifier("panel.settings.button")
 
             headerButton("power", help: "menu.quit", theme: theme) {
                 NSApp.terminate(nil)
