@@ -12,9 +12,10 @@ struct GeneralSettingsView: View {
         SettingsPage {
             SettingsGroup(String(localized: "settings.general")) {
                 SettingsRow(title: String(localized: "settings.launch-at-login"), subtitle: String(localized: "settings.launch-at-login.subtitle")) {
-                    Toggle("", isOn: $settings.launchAtLogin)
+                    Toggle("settings.launch-at-login", isOn: $settings.launchAtLogin)
                         .toggleStyle(.switch)
                         .labelsHidden()
+                        .accessibilityIdentifier("settings.launch-at-login.toggle")
                 }
             }
 

@@ -31,7 +31,7 @@ final class FanshuMonitorUITestsLaunchTests: XCTestCase {
     }
 
     @MainActor
-    func testMenuBarItemOpensPanelWithSettingsButton() {
+    func testMenuBarSettingsWindowShowsContent() {
         let app = XCUIApplication()
         app.launchEnvironment["FANSHU_TEST_MODE"] = "1"
         app.launch()
@@ -42,5 +42,9 @@ final class FanshuMonitorUITestsLaunchTests: XCTestCase {
 
         let settings = app.buttons.matching(NSPredicate(format: "label IN %@", ["Settings", "设置"])).firstMatch
         XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        settings.click()
+
+        let launchAtLogin = app.descendants(matching: .any)["settings.launch-at-login.toggle"].firstMatch
+        XCTAssertTrue(launchAtLogin.waitForExistence(timeout: 5), "Settings must render its General page")
     }
 }
