@@ -194,6 +194,7 @@ final class MonitorStore: ObservableObject {
             }
             .store(in: &cancellables)
         settings.$visibleKinds
+            .removeDuplicates()
             .dropFirst()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] visibleKinds in
