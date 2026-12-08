@@ -92,8 +92,10 @@ final class MouseButtonEventTap {
     }
 
     func stop() {
+        let hadResources = isRunning || eventTap != nil || runLoopSource != nil
         attemptedAutomaticRecovery = false
         consumedButtons.removeAll()
+        guard hadResources else { return }
         if isRunning { stopOverride?() }
         isRunning = false
         if let eventTap {
