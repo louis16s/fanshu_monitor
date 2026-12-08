@@ -29,4 +29,18 @@ final class FanshuMonitorUITestsLaunchTests: XCTestCase {
         attachment.lifetime = .keepAlways
         add(attachment)
     }
+
+    @MainActor
+    func testMenuBarItemOpensPanelWithSettingsButton() {
+        let app = XCUIApplication()
+        app.launchEnvironment["FANSHU_TEST_MODE"] = "1"
+        app.launch()
+
+        let item = app.statusItems.firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 5))
+        item.click()
+
+        let settings = app.buttons.matching(NSPredicate(format: "label IN %@", ["Settings", "设置"])).firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+    }
 }
