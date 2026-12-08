@@ -8,7 +8,6 @@ struct MonitorPanelView: View {
     @Environment(\.openSettings) private var openSettings
     @Namespace private var glassNamespace
     @ObservedObject private var panelExpansionState: PanelExpansionState
-    @State private var panelVisibilityID = UUID()
 
     init(store: MonitorStore, settings: MonitorSettings) {
         self.store = store
@@ -17,10 +16,7 @@ struct MonitorPanelView: View {
     }
 
     var body: some View {
-        WindowResidentContent(
-            releasesContentWhenHidden: false,
-            onVisibilityChanged: { store.setPanelVisible($0, for: panelVisibilityID) }
-        ) {
+        WindowResidentContent(releasesContentWhenHidden: false, onVisibilityChanged: store.setPanelVisible) {
             panelContent
         }
         .containerBackground(.clear, for: .window)

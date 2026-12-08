@@ -26,16 +26,6 @@ struct FanshuMonitorApp: App {
     }
 
     var body: some Scene {
-        WindowGroup("番薯Monitor", id: "main") {
-            ContentView(store: monitorStore, settings: settings)
-                .preferredColorScheme(effectiveColorScheme)
-                .environment(\.locale, effectiveLocale)
-                .onAppear {
-                    NSApp.activate(ignoringOtherApps: true)
-                }
-        }
-        .windowResizability(.contentSize)
-
         MenuBarExtra {
             MonitorPanelView(store: monitorStore, settings: settings)
                 .preferredColorScheme(effectiveColorScheme)
@@ -46,6 +36,15 @@ struct FanshuMonitorApp: App {
         }
         .menuBarExtraStyle(.window)
         .commands { AppMenuCommands() }
+
+        #if DEBUG
+        WindowGroup("番薯Monitor Preview") {
+            ContentView(store: monitorStore, settings: settings)
+                .preferredColorScheme(effectiveColorScheme)
+                .environment(\.locale, effectiveLocale)
+        }
+        .windowResizability(.contentSize)
+        #endif
 
         Settings {
             SettingsRootView(
