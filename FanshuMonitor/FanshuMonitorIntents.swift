@@ -5,9 +5,20 @@ struct GetPowerFlowIntent: AppIntent {
     static let title: LocalizedStringResource = "shortcut.power-flow.title"
     static let description = IntentDescription("shortcut.power-flow.description")
     static let openAppWhenRun = false
+    private static let telemetryQueue = DispatchQueue(
+        label: "com.fanshu.monitor.shortcut-telemetry",
+        qos: .userInitiated
+    )
 
     func perform() async throws -> some IntentResult & ProvidesDialog & ReturnsValue<String> {
-        guard let telemetry = BatteryPowerTelemetryReader.readCurrent() else {
+        try Task.checkCancellation()
+        let telemetry = await withCheckedContinuation { continuation in
+            Self.telemetryQueue.async {
+                continuation.resume(returning: BatteryPowerTelemetryReader.readCurrent())
+            }
+        }
+        try Task.checkCancellation()
+        guard let telemetry else {
             let message = String(localized: "shortcut.power-flow.unavailable")
             return .result(value: message, dialog: IntentDialog(stringLiteral: message))
         }
