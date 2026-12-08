@@ -5,6 +5,7 @@
 //  
 //
 
+import CoreGraphics
 import XCTest
 
 final class FanshuMonitorUITestsLaunchTests: XCTestCase {
@@ -31,7 +32,8 @@ final class FanshuMonitorUITestsLaunchTests: XCTestCase {
     }
 
     @MainActor
-    func testMenuBarSettingsWindowShowsContent() {
+    func testMenuBarSettingsWindowShowsContent() throws {
+        try requireUnlockedDesktop()
         let app = XCUIApplication()
         app.launchEnvironment["FANSHU_TEST_MODE"] = "1"
         app.launch()
@@ -41,7 +43,9 @@ final class FanshuMonitorUITestsLaunchTests: XCTestCase {
         item.click()
 
         let settings = app.buttons["panel.settings.button"].firstMatch
-        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        let settingsAppeared = settings.waitForExistence(timeout: 5)
+        try requireUnlockedDesktop()
+        XCTAssertTrue(settingsAppeared)
         settings.click()
 
         let launchAtLogin = app.descendants(matching: .any)["settings.launch-at-login.toggle"].firstMatch
@@ -58,5 +62,15 @@ final class FanshuMonitorUITestsLaunchTests: XCTestCase {
         XCTAssertTrue(settings.waitForExistence(timeout: 5))
         settings.click()
         XCTAssertTrue(launchAtLogin.waitForExistence(timeout: 5), "Reopened Settings must render its General page")
+    }
+
+    private func requireUnlockedDesktop() throws {
+        let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+        guard session?["CGSSessionScreenIsLocked"] as? Bool == true else { return }
+        throw NSError(
+            domain: "FanshuMonitorUITests.Desktop",
+            code: 1,
+            userInfo: [NSLocalizedDescriptionKey: "Menu bar interaction requires an unlocked macOS desktop"]
+        )
     }
 }
