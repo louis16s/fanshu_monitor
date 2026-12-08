@@ -246,9 +246,8 @@ actor CodexTaskProgressReader {
         }
 
         let fileIdentity = FileIdentity(attributes: attributes)
-        if let previousIdentity = state.fileIdentity,
-           let fileIdentity,
-           previousIdentity != fileIdentity {
+        let replaced = state.fileIdentity != nil && fileIdentity != nil && state.fileIdentity != fileIdentity
+        if replaced || fileSize < state.offset {
             state = RolloutState()
         }
         state.fileIdentity = fileIdentity
@@ -260,9 +259,6 @@ actor CodexTaskProgressReader {
             return
         }
 
-        if fileSize < state.offset {
-            state = RolloutState()
-        }
         guard fileSize > state.offset else {
             expireIfStale(state: &state, now: now)
             return
@@ -272,7 +268,10 @@ actor CodexTaskProgressReader {
         let readOffset = initialRead
             ? initialReadOffset(url: candidate.url, fileSize: fileSize)
             : state.offset
-        guard let handle = try? FileHandle(forReadingFrom: candidate.url) else { return }
+        guard let handle = try? FileHandle(forReadingFrom: candidate.url) else {
+            expireIfStale(state: &state, now: now)
+            return
+        }
         defer { try? handle.close() }
 
         do {
