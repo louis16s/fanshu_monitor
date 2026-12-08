@@ -6,6 +6,29 @@ import Testing
 @testable import FanshuMonitor
 
 @MainActor
+struct SparklineRenderingTests {
+    @Test func canvasDrawsSamplesButNotEmptyHistory() throws {
+        for samples in [[Double](), [0], [100], [0, 100, 25, 90]] {
+            let renderer = ImageRenderer(
+                content: SparklineChart(samples: samples, tint: .orange)
+                    .frame(width: 56, height: 18)
+            )
+            renderer.scale = 2
+            let image = try #require(renderer.cgImage)
+            #expect(image.width == 112)
+            #expect(image.height == 36)
+            let bitmap = NSBitmapImageRep(cgImage: image)
+            let painted = (0..<bitmap.pixelsHigh).contains { y in
+                (0..<bitmap.pixelsWide).contains { x in
+                    (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.5
+                }
+            }
+            #expect(painted == !samples.isEmpty)
+        }
+    }
+}
+
+@MainActor
 @Suite(.serialized)
 struct WindowResidentContentTests {
     @Test func rapidReopeningReportsTheCurrentWindowVisibility() async throws {
