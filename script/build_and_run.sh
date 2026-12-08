@@ -184,12 +184,6 @@ validate_mode
 node "$ROOT_DIR/scripts/sync_version.js"
 build_release
 
-# Register the delivered bundle path after each refresh. Xcode's build product
-# may have an older Launch Services record even though outputs/ contains the
-# current app bundle.
-/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP_BUNDLE"
-/usr/bin/mdimport "$APP_BUNDLE"
-
 case "$MODE" in
   run)
     open_app
