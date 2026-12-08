@@ -34,6 +34,7 @@ enum LockScreenAttemptRunner {
         shouldContinue: @MainActor @Sendable () -> Bool = { true }
     ) async -> LockScreenAttemptResult {
         guard !Task.isCancelled, shouldContinue() else { return .cancelled }
+        if isScreenLocked() { return .locked }
         let nativeRequested = requestNativeLock()
         var keyboardRequested = false
         if !nativeRequested {

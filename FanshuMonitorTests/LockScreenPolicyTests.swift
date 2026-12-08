@@ -470,6 +470,19 @@ struct LockScreenPolicyTests {
         #expect(!SystemSessionState.screenIsLocked(in: nil))
     }
 
+    @Test @MainActor func alreadyLockedSessionDoesNotSendAnotherRequest() async {
+        let probe = LockAttemptProbe()
+        let result = await LockScreenAttemptRunner.run(
+            timing: testAttemptTiming,
+            requestNativeLock: { probe.nativeRequests += 1; return false },
+            requestKeyboardLock: { probe.keyboardRequests += 1; return false },
+            isScreenLocked: { true }
+        )
+        #expect(result == .locked)
+        #expect(probe.nativeRequests == 0)
+        #expect(probe.keyboardRequests == 0)
+    }
+
     @Test @MainActor func nativeLockConfirmationSkipsKeyboardFallback() async {
         let probe = LockAttemptProbe()
         let result = await LockScreenAttemptRunner.run(
