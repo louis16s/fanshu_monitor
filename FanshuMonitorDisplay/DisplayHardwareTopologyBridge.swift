@@ -40,6 +40,7 @@ final class DisplayHardwareTopologyMonitor {
     private let topologyChanged: @MainActor @Sendable (DisplayHardwareTopologyEvent) -> Void
     private let lastExternalServiceRemoved: @MainActor @Sendable () -> Void
     private var bridge: DisplayHardwareTopologyBridge?
+    private var observationID = UUID()
     private var verificationTask: Task<Void, Never>?
     private var isSystemSleeping = false
 
@@ -54,8 +55,11 @@ final class DisplayHardwareTopologyMonitor {
     @discardableResult
     func start() -> Bool {
         guard bridge == nil else { return true }
+        let observationID = UUID()
+        self.observationID = observationID
         let bridge = DisplayHardwareTopologyBridge { [weak self] event in
-            self?.receive(event)
+            guard let self, self.bridge != nil, self.observationID == observationID else { return }
+            self.receive(event)
         }
         guard bridge.start() else { return false }
         self.bridge = bridge
@@ -63,6 +67,7 @@ final class DisplayHardwareTopologyMonitor {
     }
 
     func stop() {
+        observationID = UUID()
         verificationTask?.cancel()
         verificationTask = nil
         bridge?.stop()
