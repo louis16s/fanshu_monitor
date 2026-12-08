@@ -30,6 +30,9 @@ actor CodexTaskProgressReader {
     static let maximumRolloutReadBytes: UInt64 = 2 * 1_024 * 1_024
     private static let maximumCandidates = 12
     private static let maximumCachedTitles = 256
+    private static let threadIDRegex = try? NSRegularExpression(
+        pattern: #"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$"#
+    )
 
     private struct FileIdentity: Equatable {
         let volume: UInt64
@@ -296,6 +299,7 @@ actor CodexTaskProgressReader {
     }
 
     private func initialReadOffset(url: URL, fileSize: UInt64) -> UInt64 {
+        guard fileSize > Self.maximumRolloutReadBytes else { return 0 }
         let chunkSize: UInt64 = 1_024 * 1_024
         let maximumSearchBytes: UInt64 = 16 * chunkSize
         let lowerBound = fileSize > maximumSearchBytes ? fileSize - maximumSearchBytes : 0
@@ -311,8 +315,8 @@ actor CodexTaskProgressReader {
                 let containsLifecycle = try autoreleasepool {
                     try handle.seek(toOffset: chunkStart)
                     let data = try handle.read(upToCount: Int(chunkEnd - chunkStart)) ?? Data()
-                    return Self.lifecycleEventTypes.contains { eventType in
-                        data.range(of: Data((#"\"type\":\""# + eventType + #"\""#).utf8)) != nil
+                    return Self.lifecycleEventMarkers.contains { marker in
+                        data.range(of: marker) != nil
                     }
                 }
                 if containsLifecycle {
@@ -399,8 +403,9 @@ actor CodexTaskProgressReader {
         "interrupted"
     ]
 
-    private static let lifecycleEventTypes: Set<String> =
-        terminalTaskEventTypes.union(["task_started"])
+    private static let lifecycleEventMarkers = terminalTaskEventTypes.union(["task_started"]).map {
+        Data(("\"type\":\"" + $0 + "\"").utf8)
+    }
 
     private func planInput(payload: [String: Any], payloadType: String) -> String? {
         if payloadType == "function_call",
@@ -592,8 +597,7 @@ actor CodexTaskProgressReader {
 
     private func threadID(from url: URL) -> String? {
         let stem = url.deletingPathExtension().lastPathComponent
-        let pattern = #"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$"#
-        guard let regex = try? NSRegularExpression(pattern: pattern),
+        guard let regex = Self.threadIDRegex,
               let match = regex.firstMatch(in: stem, range: NSRange(stem.startIndex..., in: stem)),
               let range = Range(match.range(at: 1), in: stem)
         else {
