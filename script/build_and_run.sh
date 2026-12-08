@@ -101,7 +101,7 @@ build_release() {
       -scheme "$SCHEME" \
       -configuration Release \
       -showBuildSettings 2>/dev/null |
-      awk -F'= ' '/BUILT_PRODUCTS_DIR/ {print $2; exit}'
+      awk -F'= ' '$1 ~ /^[[:space:]]*BUILT_PRODUCTS_DIR[[:space:]]*$/ && !found { value = $2; found = 1 } END { if (found) print value }'
   )"
   local built_app="$built_products_dir/$APP_NAME.app"
   if [[ ! -d "$built_app" ]]; then

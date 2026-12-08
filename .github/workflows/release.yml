@@ -38,7 +38,7 @@ jobs:
           app_version="$(
             xcodebuild -project '番薯monitor.xcodeproj' -scheme '番薯Monitor' \
               -configuration Release -showBuildSettings |
-              awk '/ MARKETING_VERSION = / { print $3; exit }'
+              awk '$1 == "MARKETING_VERSION" && $2 == "=" && !found { version = $3; found = 1 } END { if (found) print version }'
           )"
           test -n "$app_version"
           test "$tag_version" = "$app_version"
