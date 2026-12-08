@@ -5,9 +5,13 @@ import Testing
 @testable import FanshuMonitor
 
 struct DisplayDisconnectVerificationTests {
-    @Test(arguments: [false, true])
+    enum Scenario: CaseIterable, Sendable {
+        case lastDisplayRemoved, anotherDisplayRemains, replug, sleep
+    }
+
+    @Test(arguments: Scenario.allCases)
     @MainActor
-    func ignoresInFlightDisconnectAfterReplugOrSleep(sleeping: Bool) async throws {
+    func recoversOnlyWhenLastDisplayIsStillDisconnected(scenario: Scenario) async throws {
         let started = AsyncStream<Void>.makeStream()
         let response = AsyncStream<Int>.makeStream()
         var recoveries = 0
@@ -34,14 +38,17 @@ struct DisplayDisconnectVerificationTests {
         var events = started.stream.makeAsyncIterator()
         _ = await events.next()
 
-        if sleeping {
+        switch scenario {
+        case .sleep:
             monitor.setSystemSleeping(true)
-        } else {
+        case .replug:
             monitor.receive(.externalServiceAdded)
+        case .lastDisplayRemoved, .anotherDisplayRemains:
+            break
         }
-        response.continuation.yield(0)
+        response.continuation.yield(scenario == .anotherDisplayRemains ? 1 : 0)
         await verification.value
-        #expect(recoveries == 0)
+        #expect(recoveries == (scenario == .lastDisplayRemoved ? 1 : 0))
     }
 }
 
