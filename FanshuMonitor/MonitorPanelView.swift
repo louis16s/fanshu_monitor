@@ -84,15 +84,15 @@ struct MonitorPanelView: View {
 
             Spacer(minLength: 4)
 
-            headerButton("lock.fill", help: "立即锁屏", theme: theme) {
+            headerButton("lock.fill", help: "shortcut.lock-screen.title", theme: theme) {
                 store.lockScreenController.lockNow()
             }
 
-            headerButton("gearshape", help: "设置", theme: theme) {
+            headerButton("gearshape", help: "panel.settings", theme: theme) {
                 SettingsWindowPresenter.open(openSettings)
             }
 
-            headerButton("power", help: "退出", theme: theme) {
+            headerButton("power", help: "menu.quit", theme: theme) {
                 NSApp.terminate(nil)
             }
 
@@ -108,7 +108,7 @@ struct MonitorPanelView: View {
 
     private func headerButton(
         _ symbol: String,
-        help: String,
+        help: LocalizedStringKey,
         theme: MonitorPanelTheme,
         action: @escaping () -> Void
     ) -> some View {
@@ -121,8 +121,8 @@ struct MonitorPanelView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(help)
-        .accessibilityLabel(help)
+        .help(Text(help))
+        .accessibilityLabel(Text(help))
     }
 
     @ViewBuilder
