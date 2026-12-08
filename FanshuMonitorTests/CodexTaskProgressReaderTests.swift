@@ -3,6 +3,30 @@ import Testing
 @testable import FanshuMonitor
 
 struct CodexTaskProgressReaderTests {
+    @Test func sameSizeReplacementAfterTruncationClearsRunningTask() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let rollout = root.appendingPathComponent("rollout-61234567-89ab-cdef-0123-456789abcdef.jsonl")
+        let start = Data((#"""
+        {"type":"event_msg","payload":{"type":"task_started"}}
+        """# + "\n").utf8)
+        let terminal = Data((#"""
+        {"type":"event_msg","payload":{"type":"task_aborted"}}
+        """# + "\n").utf8)
+        try #require(start.count == terminal.count)
+        try (start + Data(repeating: 0x0A, count: 128)).write(to: rollout)
+        let reader = CodexTaskProgressReader(sessionsRoot: root, sessionIndexURL: root.appendingPathComponent("index"))
+        let now = Date()
+        #expect(await reader.load(now: now).count == 1)
+
+        try start.write(to: rollout, options: [])
+        #expect(await reader.load(now: now.addingTimeInterval(1)).count == 1)
+
+        try atomicallyReplace(rollout, with: terminal)
+        #expect(await reader.load(now: now.addingTimeInterval(2)).isEmpty)
+    }
+
     @Test(arguments: [
         #"{"type":"event_msg","payload":{"type":"task_aborted"}}"#,
         #"{"type":"event_msg","payload":{"type":"session_end"}}"#,
