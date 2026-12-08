@@ -36,7 +36,7 @@ struct SamplerReliabilityTests {
 
     @Test func gpuMissingDetailsAreUnknownAndZeroRemainsReal() {
         let context = MonitorSamplingContext(enabledMetricIDs: ["tiler"], panelVisible: true)
-        var previous = MonitorModule.placeholder(kind: .gpu)
+        let previous = MonitorModule.placeholder(kind: .gpu)
         let missing = GPUSampler(readGPU: {
             GPUReading(utilization: 10, renderUtilization: nil, tilerUtilization: nil, usedMemory: nil, allocatedMemory: nil)
         }).sample(previous: previous, context: context)

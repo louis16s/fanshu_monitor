@@ -25,6 +25,7 @@ final class FanshuMonitorUITests: XCTestCase {
     @MainActor
     func testAppLaunches() throws {
         let app = XCUIApplication()
+        app.launchEnvironment["FANSHU_TEST_MODE"] = "1"
         app.launch()
 
         XCTAssertTrue(app.exists)

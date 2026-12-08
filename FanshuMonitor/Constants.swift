@@ -29,6 +29,7 @@ nonisolated enum MonitorConstants {
 
 nonisolated enum AppRuntime {
     static let isRunningTests =
-        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        ProcessInfo.processInfo.environment["FANSHU_TEST_MODE"] == "1"
+        || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
         || ProcessInfo.processInfo.environment["XCTestBundlePath"] != nil
 }

@@ -113,7 +113,9 @@ build_release() {
   local staged_zip="$STAGING_DIR/$APP_NAME.zip"
   local signing_identity="${FANSHU_SIGNING_IDENTITY:-}"
   if [[ -z "$signing_identity" ]] &&
-    security find-certificate -c "$LOCAL_CERTIFICATE" >/dev/null 2>&1; then
+    security find-identity -p codesigning 2>/dev/null |
+      awk -v identity="\"$LOCAL_CERTIFICATE\"" \
+        '$1 ~ /^[0-9]+\)$/ && index($0, identity) { found = 1 } END { exit !found }'; then
     signing_identity="$LOCAL_CERTIFICATE"
   fi
   if [[ "${signing_identity:--}" == "-" && -d "$APP_BUNDLE" && -f "$ZIP_PATH" ]] &&
