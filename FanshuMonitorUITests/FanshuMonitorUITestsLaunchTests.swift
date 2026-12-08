@@ -46,5 +46,17 @@ final class FanshuMonitorUITestsLaunchTests: XCTestCase {
 
         let launchAtLogin = app.descendants(matching: .any)["settings.launch-at-login.toggle"].firstMatch
         XCTAssertTrue(launchAtLogin.waitForExistence(timeout: 5), "Settings must render its General page")
+
+        let close = app.windows.buttons.matching(identifier: XCUIIdentifierCloseWindow).firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        close.click()
+        XCTAssertTrue(launchAtLogin.waitForNonExistence(timeout: 5))
+
+        if !settings.isHittable {
+            item.click()
+        }
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        settings.click()
+        XCTAssertTrue(launchAtLogin.waitForExistence(timeout: 5), "Reopened Settings must render its General page")
     }
 }
