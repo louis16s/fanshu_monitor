@@ -110,11 +110,14 @@ struct MouseLifecycleRegressionTests {
         #expect(starts == 1)
         granted = false
         #expect(!tap.start())
+        #expect(!tap.start())
         #expect(stops == 1)
         granted = true
         #expect(tap.start())
         #expect(starts == 2)
         tap.stop()
+        tap.stop()
+        #expect(stops == 2)
     }
 
     @Test @MainActor func suspensionCancelsRestartBackoffAndResumeStartsImmediately() async throws {
