@@ -95,7 +95,6 @@ final class MouseControlController: ObservableObject {
             refresh(readDPI: true)
         } else {
             presenceMonitor.refresh()
-            probeDevicePresence()
         }
     }
 
@@ -112,7 +111,6 @@ final class MouseControlController: ObservableObject {
             refresh(readDPI: true)
         } else {
             presenceMonitor.refresh()
-            probeDevicePresence()
         }
     }
 
