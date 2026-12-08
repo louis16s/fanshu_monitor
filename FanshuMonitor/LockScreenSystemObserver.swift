@@ -19,7 +19,6 @@ final class LockScreenSystemObserver {
         let screenUnlocked: Handler
         let sessionWatchdog: Handler
         let powerSourceChanged: Handler
-        let willTerminate: Handler
     }
 
     private var workspaceObservers: [NSObjectProtocol] = []
@@ -67,9 +66,6 @@ final class LockScreenSystemObserver {
             },
             NotificationCenter.default.addObserver(forName: NSNotification.Name.NSSystemClockDidChange, object: nil, queue: .main) { _ in
                 Task { @MainActor in handlers.timeChanged() }
-            },
-            NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
-                Task { @MainActor in handlers.willTerminate() }
             }
         ]
 

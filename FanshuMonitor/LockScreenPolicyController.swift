@@ -576,7 +576,6 @@ final class LockScreenPolicyController: ObservableObject {
             screenUnlocked: { [weak self] in self?.handleSessionDidBecomeActive() },
             sessionWatchdog: { [weak self] in self?.reconcileSessionState() },
             powerSourceChanged: { [weak self] in self?.reevaluate() },
-            willTerminate: { [weak self] in self?.prepareForTermination() }
         ))
     }
 
