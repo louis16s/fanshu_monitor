@@ -30,7 +30,7 @@ Current version: `0.3.4`
 
 - Menu bar panel for CPU, GPU, unified memory, power, Codex limits, and display state
 - Optional animated power flow whose direction and line weight reflect adapter input, system load, and battery charging or discharge
-- macOS Shortcuts actions for reading live power flow and locking the screen immediately
+- macOS Shortcuts actions for reading live power flow and locking the screen immediately. On the tested macOS 27.2 system, macOS rejects runtime registration of locally self-signed builds without a Team ID. Revalidate Shortcuts with a build signed using a valid Apple Team ID.
 - External display brightness target follows the pointer
 - While the panel is visible, built-in display brightness lightly syncs with the system value every 0.2 seconds; relaunch reads the actual value without replaying historical dimming
 - Built-in and unsupported displays pass F1/F2 back to macOS
