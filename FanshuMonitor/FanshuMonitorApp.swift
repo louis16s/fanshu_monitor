@@ -37,15 +37,6 @@ struct FanshuMonitorApp: App {
         .menuBarExtraStyle(.window)
         .commands { AppMenuCommands() }
 
-        #if DEBUG
-        WindowGroup("番薯Monitor Preview") {
-            ContentView(store: monitorStore, settings: settings)
-                .preferredColorScheme(effectiveColorScheme)
-                .environment(\.locale, effectiveLocale)
-        }
-        .windowResizability(.contentSize)
-        #endif
-
         Settings {
             SettingsRootView(
                 settings: settings,

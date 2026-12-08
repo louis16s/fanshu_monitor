@@ -21,6 +21,7 @@ final class FanshuMonitorUITestsLaunchTests: XCTestCase {
     func testLaunch() throws {
         let app = XCUIApplication()
         app.launch()
+        XCTAssertEqual(app.windows.count, 0, "The menu-bar app must not open a standalone monitor window")
 
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = "Launch Screen"
