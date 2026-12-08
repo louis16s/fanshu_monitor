@@ -240,7 +240,12 @@ final class MonitorStore: ObservableObject {
                 self?.prepareForTermination()
             }
             .store(in: &cancellables)
-        animationTimerCancellable = Timer.publish(every: MonitorConstants.animationInterval, on: .main, in: .common)
+        animationTimerCancellable = Timer.publish(
+            every: MonitorConstants.animationInterval,
+            tolerance: MonitorConstants.animationInterval * 0.1,
+            on: .main,
+            in: .common
+        )
             .autoconnect()
             .sink { [weak self] _ in
                 self?.advanceAnimation()
@@ -432,6 +437,7 @@ final class MonitorStore: ObservableObject {
 
     private func configureDisplayControlServices() {
         displayController.settings = settings
+        let hasExternalScreen = displayController.hasExternalScreen
         let demand = DisplayControlDemandPolicy.resolve(
             panelVisible: isPanelVisible,
             displaySectionExpanded: panelExpansionState.isExpanded(.display),
@@ -442,7 +448,7 @@ final class MonitorStore: ObservableObject {
             capabilitiesEnabled: settings.displayCapabilitiesEnabled,
             brightnessKeyInterceptionEnabled: settings.brightnessKeyInterceptionEnabled,
             needsBuiltInBlackoutMaintenance: displayController.needsBuiltInBlackoutMaintenance,
-            hasExternalDisplay: displayController.hasExternalScreen
+            hasExternalDisplay: hasExternalScreen
         )
         let demandChanged = displayController.applyDemand(demand)
 
@@ -457,7 +463,7 @@ final class MonitorStore: ObservableObject {
             displayController.stopAutomaticRefresh()
         }
 
-        if settings.brightnessKeyInterceptionEnabled && displayController.hasExternalScreen {
+        if settings.brightnessKeyInterceptionEnabled && hasExternalScreen {
             brightnessKeyEventTap?.start()
         } else {
             brightnessKeyEventTap?.stop()
