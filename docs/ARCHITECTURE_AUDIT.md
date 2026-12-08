@@ -1,8 +1,16 @@
 # 架构审查清单
 
-更新日期：2026-08-29
+更新日期：2026-12-08
 
-## 审查结论
+## 当前发布与验证边界
+
+- GitHub 的 `v*` tag 验证版本、运行单元测试、构建 ad hoc 签名的应用用于验证，随后只发布源码和说明，不上传应用二进制。
+- 本机运行由 `script/build_and_run.sh` 负责；存在本机专用签名身份时优先复用，否则使用 ad hoc。此流程不提供 Apple 公证。
+- 显示器监听停止或重启后丢弃旧 IOKit 事件；休眠或重插可取消在途断开确认。仍需实机复验快速插拔与睡眠唤醒。
+- CPU/GPU 趋势图使用 Canvas；Codex 活动任务小日志跳过反向扫描。两项优化未做前后性能对比。
+- 单元回归覆盖会话日志截短后换成同样大小的新文件，确认任务结束事件仍能被读到。
+
+## 0.3.2 历史审查结论
 
 - 最近一次完整发布审查基于 `0.3.2`，最后一台外接屏拔除后的内屏恢复已完成真实硬件验证
 - 完整单元测试、Direct Target 构建和 Release 静态分析通过
@@ -27,7 +35,7 @@
 - 持久化：`MonitorSettings` 只声明设置行为，JSON 编解码由 `PreferencesCodec` 统一处理和记录错误
 - 设置持久化：`MonitorSettingsPersistence` 集中管理 Combine 绑定、UserDefaults 写入和登录项更新，保留原有 key 与迁移行为
 - 面板 View：通用与电源行分文件维护，共享 `PanelModuleHeader` 与详情网格
-- 发布层：tag、Release workflow、SHA-256 清单和 release manifest
+- 发布层：tag 与源码 Release workflow；本机应用构建与签名独立于发布
 
 ## 性能清单
 
@@ -138,7 +146,7 @@ Gamma 是显示输出层补偿，不会改变 DDC 硬件寄存器，也不会伪
 - [x] CI 静态分析改用 Release 配置，覆盖优化构建路径
 - [x] 266 个单元测试与 Release 静态分析通过
 
-## 安全与发布
+## 安全与发布（0.3.2 历史检查）
 
 - [x] 仓库不包含 SSH 私钥、令牌或发布凭据
 - [x] GitHub Actions 第三方 action 固定到提交 SHA
