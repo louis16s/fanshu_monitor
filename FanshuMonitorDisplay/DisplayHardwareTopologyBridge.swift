@@ -116,8 +116,10 @@ final class DisplayHardwareTopologyMonitor {
         verificationTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(delay))
             guard !Task.isCancelled, let self else { return }
+            let count = await self.bridge?.externalServiceCount()
+            guard !Task.isCancelled else { return }
             self.verificationTask = nil
-            guard await self.bridge?.externalServiceCount() == 0 else { return }
+            guard count == 0, !self.isSystemSleeping else { return }
             self.lastExternalServiceRemoved()
         }
     }
