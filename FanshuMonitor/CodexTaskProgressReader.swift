@@ -265,9 +265,6 @@ actor CodexTaskProgressReader {
         }
 
         let initialRead = state.offset == 0
-        let readOffset = initialRead
-            ? initialReadOffset(url: candidate.url, fileSize: fileSize)
-            : state.offset
         guard let handle = try? FileHandle(forReadingFrom: candidate.url) else {
             expireIfStale(state: &state, now: now)
             return
@@ -275,6 +272,10 @@ actor CodexTaskProgressReader {
         defer { try? handle.close() }
 
         do {
+            let readOffset = initialRead
+                ? try initialReadOffset(handle: handle, fileSize: fileSize)
+                : state.offset
+            try Task.checkCancellation()
             if initialRead && readOffset > 0 {
                 try handle.seek(toOffset: readOffset - 1)
                 state.lines.isDroppingPartialLine = try handle.read(upToCount: 1) != Data([0x0A])
@@ -297,18 +298,14 @@ actor CodexTaskProgressReader {
         expireIfStale(state: &state, now: now)
     }
 
-    private func initialReadOffset(url: URL, fileSize: UInt64) -> UInt64 {
+    private func initialReadOffset(handle: FileHandle, fileSize: UInt64) throws -> UInt64 {
         guard fileSize > Self.maximumRolloutReadBytes else { return 0 }
         let chunkSize: UInt64 = 1_024 * 1_024
         let maximumSearchBytes: UInt64 = 16 * chunkSize
         let lowerBound = fileSize > maximumSearchBytes ? fileSize - maximumSearchBytes : 0
-        guard let handle = try? FileHandle(forReadingFrom: url) else {
-            return max(lowerBound, fileSize > 2 * chunkSize ? fileSize - 2 * chunkSize : 0)
-        }
-        defer { try? handle.close() }
-
         var chunkEnd = fileSize
         while chunkEnd > lowerBound {
+            try Task.checkCancellation()
             let chunkStart = max(lowerBound, chunkEnd > chunkSize ? chunkEnd - chunkSize : 0)
             do {
                 let containsLifecycle = try autoreleasepool {
