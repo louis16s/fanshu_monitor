@@ -154,7 +154,7 @@ actor CodexTaskProgressReader {
 
         var result: [CodexTaskProgress] = []
         for candidate in candidates {
-            guard !Task.isCancelled else { break }
+            guard !Task.isCancelled else { return [] }
             var state = statesByURL[candidate.url] ?? RolloutState()
             update(candidate: candidate, state: &state, now: now)
             statesByURL[candidate.url] = state
@@ -170,7 +170,7 @@ actor CodexTaskProgressReader {
                 )
             )
         }
-        return result
+        return Task.isCancelled ? [] : result
     }
 
     #if DEBUG
@@ -203,9 +203,10 @@ actor CodexTaskProgressReader {
 
         var discovered: [RolloutCandidate] = []
         discovered.reserveCapacity(Self.maximumCandidates + 1)
-        for case let url as URL in enumerator where url.pathExtension == "jsonl" {
+        for case let url as URL in enumerator {
             guard !Task.isCancelled else { return }
-            guard url.lastPathComponent.hasPrefix("rollout-"),
+            guard url.pathExtension == "jsonl",
+                  url.lastPathComponent.hasPrefix("rollout-"),
                   let threadID = threadID(from: url)
             else {
                 continue
