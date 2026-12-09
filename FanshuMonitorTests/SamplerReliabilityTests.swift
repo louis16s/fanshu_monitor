@@ -3,6 +3,26 @@ import Testing
 @testable import FanshuMonitor
 
 struct SamplerReliabilityTests {
+    @Test func liveCPUAndMemoryWorkersProduceValidPercentages() async throws {
+        let context = MonitorSamplingContext(enabledMetricIDs: [], panelVisible: false)
+        let cpu = MonitorModuleSamplerWorker(kind: .cpu)
+        let memory = MonitorModuleSamplerWorker(kind: .memory)
+        _ = await cpu.sample(previous: nil, context: context)
+        let memorySample = await memory.sample(previous: nil, context: context)
+        var cpuSample: MonitorModule?
+        for _ in 0..<10 {
+            try await Task.sleep(for: .milliseconds(100))
+            cpuSample = await cpu.sample(previous: nil, context: context)
+            if let cpuSample, cpuSample.summary != "--" { break }
+        }
+        for candidate in [cpuSample, memorySample] {
+            let sample = try #require(candidate)
+            #expect(sample.summary != "--")
+            #expect(sample.value.isFinite)
+            #expect((0...100).contains(sample.value))
+        }
+    }
+
     @Test func samplerFailureLogsAreRateLimitedAndRecoverAfterTheInterval() {
         var throttle = SamplerFailureLogThrottle(minimumInterval: 60)
         let start = Date(timeIntervalSince1970: 1_000)
