@@ -585,6 +585,7 @@ final class MonitorStore: ObservableObject {
     }
 
     private func cancelSamplingTask() {
+        refreshSchedule.reset(samplingTasks.keys)
         samplingTasks.values.forEach { $0.cancel() }
         samplingTasks.removeAll()
         samplingGeneration &+= 1
