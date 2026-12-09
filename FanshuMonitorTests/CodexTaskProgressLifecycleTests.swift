@@ -44,6 +44,13 @@ struct CodexTaskProgressLifecycleTests {
         store.configureCodexTaskProgressMonitoring()
         await waitForRequest(1, loader: loader)
         store.configureCodexTaskProgressMonitoring()
+        store.refreshCodexTaskProgress()
+        #expect(await loader.requestCount() == 1)
+
+        store.isPanelVisible = false
+        store.configureCodexTaskProgressMonitoring()
+        store.isPanelVisible = true
+        store.configureCodexTaskProgressMonitoring()
         await waitForRequest(2, loader: loader)
         let countAfterRestart = await loader.requestCount()
         #expect(countAfterRestart == 2)

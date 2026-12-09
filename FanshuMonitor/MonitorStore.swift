@@ -654,15 +654,18 @@ final class MonitorStore: ObservableObject {
     }
 
     func configureCodexTaskProgressMonitoring() {
+        let shouldMonitor = isPanelVisible
+            && settings.isVisible(.codex)
+            && settings.isMetricEnabled(.activeTasks, for: .codex)
+        guard shouldMonitor != (codexTaskProgressTimerCancellable != nil) else { return }
+
         codexTaskProgressGeneration &+= 1
         codexTaskProgressTimerCancellable?.cancel()
         codexTaskProgressTimerCancellable = nil
         codexTaskProgressTask?.cancel()
         codexTaskProgressTask = nil
 
-        guard isPanelVisible,
-              settings.isVisible(.codex),
-              settings.isMetricEnabled(.activeTasks, for: .codex) else {
+        guard shouldMonitor else {
             clearCodexTaskProgress()
             return
         }
