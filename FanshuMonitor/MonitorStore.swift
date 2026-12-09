@@ -225,7 +225,9 @@ final class MonitorStore: ObservableObject {
                 guard let self else { return }
                 let changedKinds = self.changedMetricKinds(from: newMetrics)
                 guard !changedKinds.isEmpty else { return }
-                self.cancelSamplingTask()
+                for kind in changedKinds {
+                    self.samplingTasks.removeValue(forKey: kind)?.cancel()
+                }
                 self.refreshSchedule.reset(changedKinds)
                 self.advance(kinds: self.activeSamplingKinds.intersection(changedKinds))
             }
@@ -392,12 +394,11 @@ final class MonitorStore: ObservableObject {
                 )
                 guard let self else { return }
 
-                // A canceled generation must not touch the task or schedule
-                // belonging to a newer request for the same module.
-                guard requestGeneration == self.samplingGeneration else { return }
+                // A retired request must not clear its replacement's slot.
+                guard !Task.isCancelled, requestGeneration == self.samplingGeneration else { return }
                 self.samplingTasks[kind] = nil
                 guard self.activeSamplingKinds.contains(kind) else { return }
-                if !Task.isCancelled, let module {
+                if let module {
                     self.mergeSampledModule(module)
                     self.refreshSchedule.markRefreshed([kind], at: Date())
                 } else {
