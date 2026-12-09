@@ -172,11 +172,13 @@ struct MonitorPanelView: View {
                 toggleExpansion(for: module.kind)
             }
         case .codex:
+            let presentation = CodexQuotaPresentation(metrics: module.metrics)
             MetricGlassRow(
                 module: module,
                 theme: theme,
-                detail: codexHeaderDetail(for: module),
+                detail: codexHeaderDetail(for: module, presentation: presentation),
                 details: enabledMetrics(for: module),
+                codexQuota: presentation,
                 codexTasks: settings.isMetricEnabled(.activeTasks, for: .codex)
                     ? store.codexTasks
                     : [],
@@ -193,12 +195,11 @@ struct MonitorPanelView: View {
         return module.metrics.filter { resolvedIds.contains($0.name) }
     }
 
-    private func codexHeaderDetail(for module: MonitorModule) -> String {
+    private func codexHeaderDetail(for module: MonitorModule, presentation: CodexQuotaPresentation) -> String {
         switch settings.codexHeaderDetailPreference {
         case .plan:
             return module.metrics.first { $0.name == .plan }?.value ?? module.summary
         case .remaining:
-            let presentation = CodexQuotaPresentation(metrics: module.metrics)
             if presentation.hasFiveHourQuota {
                 return "5H \(presentation.fiveHourText)"
             }

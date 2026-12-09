@@ -6,6 +6,7 @@ struct MetricGlassRow: View {
     let detail: String
     var samples: [Double] = []
     var details: [MonitorMetric] = []
+    var codexQuota: CodexQuotaPresentation? = nil
     var codexTasks: [CodexTaskProgress] = []
     var isExpanded = false
     var toggleExpansion: (() -> Void)?
@@ -32,11 +33,11 @@ struct MetricGlassRow: View {
 
             if isExpanded, hasExpandedDetails {
                 Group {
-                    if module.kind == .codex {
+                    if let codexQuota {
                         CodexMetricDetailGrid(
                             metrics: details,
                             tasks: codexTasks,
-                            presentation: CodexQuotaPresentation(metrics: module.metrics),
+                            presentation: codexQuota,
                             theme: theme
                         )
                     } else {
@@ -78,7 +79,7 @@ struct MetricGlassRow: View {
             EmptyView()
         case .codex:
             ProgressMeter(
-                value: CodexQuotaPresentation(metrics: module.metrics).progressValue,
+                value: codexQuota?.progressValue ?? 0,
                 tint: tint,
                 theme: theme
             )
