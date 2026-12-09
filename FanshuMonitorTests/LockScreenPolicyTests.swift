@@ -588,16 +588,19 @@ struct LockScreenPolicyTests {
 
     @Test @MainActor func cancellingLockAttemptPreventsDelayedKeyboardFallback() async {
         let probe = LockAttemptProbe()
+        let nativeRequest = AsyncStream<Void>.makeStream()
         let task = Task { @MainActor in
             await LockScreenAttemptRunner.run(
                 timing: LockScreenAttemptTiming(
-                    pollInterval: .milliseconds(50),
+                    pollInterval: .seconds(30),
                     maximumPollCount: 10,
                     keyboardFallbackPoll: 5,
                     retryDelay: 1
                 ),
                 requestNativeLock: {
                     probe.nativeRequests += 1
+                    nativeRequest.continuation.yield(())
+                    nativeRequest.continuation.finish()
                     return true
                 },
                 requestKeyboardLock: {
@@ -608,7 +611,8 @@ struct LockScreenPolicyTests {
             )
         }
 
-        await Task.yield()
+        var requests = nativeRequest.stream.makeAsyncIterator()
+        _ = await requests.next()
         task.cancel()
         let result = await task.value
 
