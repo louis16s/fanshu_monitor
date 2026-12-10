@@ -4,6 +4,47 @@ import Testing
 @testable import FanshuMonitor
 
 struct CodexQuotaSamplerRetryTests {
+    @Test func historyCountsCommittedSuccessfulRequestsRatherThanReads() async throws {
+        let auth = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data(#"{"tokens":{"access_token":"fake"}}"#.utf8).write(to: auth)
+        defer { try? FileManager.default.removeItem(at: auth) }
+        let clock = CodexRetryClock()
+        let counter = CodexRetryCounter()
+        let client = CodexUsageClient(authFileURL: auth, transport: { request in
+            let number = counter.increment()
+            if number == 1 { try await Task.sleep(for: .milliseconds(50)) }
+            if number > 2 { throw URLError(.timedOut) }
+            let url = try #require(request.url)
+            let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+            return (Data(#"{"rate_limit":{"primary_window":{"used_percent":20}}}"#.utf8), response)
+        })
+        let sampler = CodexQuotaSampler(client: client, now: clock.now, saveReport: { _ in })
+        let initial = MonitorModule.placeholder(kind: .codex)
+        async let first = sampler.sample(previous: initial)
+        async let joined = sampler.sample(previous: initial)
+        let (firstResult, joinedResult) = await (first, joined)
+        #expect(counter.value == 1)
+        #expect(firstResult.samples == [80])
+        #expect(joinedResult.samples == firstResult.samples)
+
+        var displayed = firstResult
+        for _ in 0..<10 {
+            displayed = await sampler.sample(previous: displayed)
+            #expect(displayed.samples == [80])
+        }
+        #expect(counter.value == 1)
+
+        let second = await sampler.sample(previous: initial, force: true)
+        #expect(counter.value == 2)
+        #expect(second.samples == [80, 80])
+        let failed = await sampler.sample(previous: second, force: true)
+        #expect(counter.value == 3)
+        #expect(failed.samples == second.samples)
+        let backedOff = await sampler.sample(previous: failed)
+        #expect(backedOff.samples == second.samples)
+        #expect(counter.value == 3)
+    }
+
     @Test func proxyConfigurationMapsDisabledSocksAndHTTPModes() {
         let disabled = CodexUsageProxySettings(
             enabled: false,
