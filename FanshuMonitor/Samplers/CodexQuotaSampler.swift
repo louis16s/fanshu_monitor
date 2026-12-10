@@ -72,7 +72,7 @@ actor CodexQuotaSampler {
     private var lastSuccessfulRefreshDate: Date?
     private var retryNotBefore: Date?
     private var consecutiveFailures = 0
-    private var inFlightRefresh: (id: UUID, task: Task<MonitorModule, Never>)?
+    private var inFlightRefresh: (id: UUID, task: Task<LoadResult, Never>)?
     private var nextResetRefreshDate: Date?
     private var lastQuotaSnapshot: QuotaUsageSnapshot?
     private var adaptiveRefreshActive = false
@@ -115,54 +115,55 @@ actor CodexQuotaSampler {
             nextResetRefreshDate = nil
         }
         if let inFlightRefresh {
-            return await inFlightRefresh.task.value
+            return moduleWithHistory(
+                await inFlightRefresh.task.value.module,
+                previous: previous
+            )
         }
 
         if !force, !shouldRefresh(interval: effectiveRefreshInterval(
             defaultInterval: refreshInterval,
             adaptiveInterval: adaptiveRefreshInterval
         )) {
-            return lastPresentedModule ?? cachedModule ?? previous ?? Self.placeholderModule
+            return moduleWithHistory(
+                lastPresentedModule ?? cachedModule ?? previous ?? Self.placeholderModule,
+                previous: previous
+            )
         }
 
         let refreshID = UUID()
         let cachedModule = cachedModule ?? previous
         let client = client
         let saveReport = saveReport
-        let task = Task { [weak self] in
-            let result = await Self.loadModule(client: client, cachedModule: cachedModule, saveReport: saveReport)
-            return await self?.commit(result, refreshID: refreshID, previous: cachedModule) ?? result.module
+        let task = Task {
+            await Self.loadModule(client: client, cachedModule: cachedModule, saveReport: saveReport)
         }
         inFlightRefresh = (refreshID, task)
-        return await task.value
-    }
 
-    private func commit(_ result: LoadResult, refreshID: UUID, previous: MonitorModule?) -> MonitorModule {
-        guard inFlightRefresh?.id == refreshID else { return lastPresentedModule ?? result.module }
-        var module = result.module
-        if result.succeeded {
-            module.samples = Array(((previous?.samples ?? []) + [module.value])
-                .suffix(MonitorConstants.sparklineMaxPoints))
-            cachedModule = module
-            lastSuccessfulRefreshDate = now()
-            nextResetRefreshDate = CodexQuotaRefreshSchedule.nextRefreshDate(
-                resetDates: result.resetDates,
-                now: now()
-            )
-            retryNotBefore = nil
-            consecutiveFailures = 0
-            if let quotaSnapshot = result.quotaSnapshot {
-                updateAdaptiveRefreshState(with: quotaSnapshot)
+        let result = await task.value
+        if inFlightRefresh?.id == refreshID {
+            lastPresentedModule = result.module
+            if result.succeeded {
+                self.cachedModule = result.module
+                lastSuccessfulRefreshDate = now()
+                nextResetRefreshDate = CodexQuotaRefreshSchedule.nextRefreshDate(
+                    resetDates: result.resetDates,
+                    now: now()
+                )
+                retryNotBefore = nil
+                consecutiveFailures = 0
+                if let quotaSnapshot = result.quotaSnapshot {
+                    updateAdaptiveRefreshState(with: quotaSnapshot)
+                }
+            } else {
+                consecutiveFailures += 1
+                retryNotBefore = now().addingTimeInterval(Self.retryDelay(
+                    consecutiveFailures: consecutiveFailures
+                ))
             }
-        } else {
-            consecutiveFailures += 1
-            retryNotBefore = now().addingTimeInterval(Self.retryDelay(
-                consecutiveFailures: consecutiveFailures
-            ))
+            inFlightRefresh = nil
         }
-        lastPresentedModule = module
-        inFlightRefresh = nil
-        return module
+        return moduleWithHistory(result.module, previous: previous)
     }
 
     func scheduledResetRefreshDate() -> Date? {
@@ -227,6 +228,13 @@ actor CodexQuotaSampler {
         lastQuotaSnapshot = snapshot
     }
 
+    private func moduleWithHistory(_ module: MonitorModule, previous: MonitorModule?) -> MonitorModule {
+        guard let previous else { return module }
+        var updated = module
+        updated.samples = Array((previous.samples + [module.value]).suffix(MonitorConstants.sparklineMaxPoints))
+        return updated
+    }
+
     private static func loadModule(
         client: CodexUsageClient,
         cachedModule: MonitorModule?,
@@ -280,7 +288,7 @@ actor CodexQuotaSampler {
                 MonitorMetric(name: "reset-credits", value: cachedMetric("reset-credits", in: cachedModule)),
                 MonitorMetric(name: "status", value: errorDescription)
             ],
-            samples: cachedModule?.samples ?? []
+            samples: cachedModule?.samples ?? seedSamples(0)
         )
     }
 
@@ -316,7 +324,7 @@ actor CodexQuotaSampler {
             MonitorMetric(name: "weekly-reset", value: "--"),
             MonitorMetric(name: "reset-credits", value: "--")
         ],
-        samples: []
+        samples: seedSamples(0)
     )
 
     static func module(from report: CodexQuotaReport) -> MonitorModule {
@@ -344,7 +352,7 @@ actor CodexQuotaSampler {
                     String(localized: "codex.updated-at") + " " + makeQuotaTimeFormatter().string(from: $0)
                 } ?? String(localized: "codex.cached-quota"))
             ],
-            samples: []
+            samples: seedSamples(fiveHourRemainingValue)
         )
     }
 
