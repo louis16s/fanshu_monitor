@@ -56,13 +56,6 @@ actor CodexQuotaSampler {
         }
     }
 
-    private struct LoadResult: Sendable {
-        let module: MonitorModule
-        let succeeded: Bool
-        let resetDates: [Date]
-        let quotaSnapshot: QuotaUsageSnapshot?
-    }
-
     private let client: CodexUsageClient
     private let now: @Sendable () -> Date
     private let saveReport: @Sendable (CodexQuotaReport) -> Void
@@ -128,33 +121,40 @@ actor CodexQuotaSampler {
         let refreshID = UUID()
         let cachedModule = cachedModule ?? previous
         let client = client
-        let saveReport = saveReport
         let task = Task { [weak self] in
-            let result = await Self.loadModule(client: client, cachedModule: cachedModule, saveReport: saveReport)
-            return await self?.commit(result, refreshID: refreshID, previous: cachedModule) ?? result.module
+            let result: Result<CodexQuotaReport, Error>
+            do {
+                result = .success(try await client.load())
+            } catch {
+                result = .failure(error)
+            }
+            return await self?.commit(result, refreshID: refreshID, previous: cachedModule)
+                ?? cachedModule ?? Self.placeholderModule
         }
         inFlightRefresh = (refreshID, task)
         return await task.value
     }
 
-    private func commit(_ result: LoadResult, refreshID: UUID, previous: MonitorModule?) -> MonitorModule {
-        guard inFlightRefresh?.id == refreshID else { return lastPresentedModule ?? result.module }
-        var module = result.module
-        if result.succeeded {
+    private func commit(_ result: Result<CodexQuotaReport, Error>, refreshID: UUID, previous: MonitorModule?) -> MonitorModule {
+        guard inFlightRefresh?.id == refreshID else { return lastPresentedModule ?? Self.placeholderModule }
+        var module: MonitorModule
+        switch result {
+        case .success(let report):
+            saveReport(report)
+            module = Self.module(from: report)
             module.samples = Array(((previous?.samples ?? []) + [module.value])
                 .suffix(MonitorConstants.sparklineMaxPoints))
             cachedModule = module
             lastSuccessfulRefreshDate = now()
             nextResetRefreshDate = CodexQuotaRefreshSchedule.nextRefreshDate(
-                resetDates: result.resetDates,
+                resetDates: report.periods.compactMap(\.resetAt),
                 now: now()
             )
             retryNotBefore = nil
             consecutiveFailures = 0
-            if let quotaSnapshot = result.quotaSnapshot {
-                updateAdaptiveRefreshState(with: quotaSnapshot)
-            }
-        } else {
+            updateAdaptiveRefreshState(with: QuotaUsageSnapshot(report: report))
+        case .failure(let error):
+            module = Self.fallbackModule(cachedModule: previous, errorDescription: error.localizedDescription)
             consecutiveFailures += 1
             retryNotBefore = now().addingTimeInterval(Self.retryDelay(
                 consecutiveFailures: consecutiveFailures
@@ -225,33 +225,6 @@ actor CodexQuotaSampler {
             }
         }
         lastQuotaSnapshot = snapshot
-    }
-
-    private static func loadModule(
-        client: CodexUsageClient,
-        cachedModule: MonitorModule?,
-        saveReport: @Sendable (CodexQuotaReport) -> Void
-    ) async -> LoadResult {
-        do {
-            let report = try await client.load()
-            saveReport(report)
-            return LoadResult(
-                module: Self.module(from: report),
-                succeeded: true,
-                resetDates: report.periods.compactMap(\.resetAt),
-                quotaSnapshot: QuotaUsageSnapshot(report: report)
-            )
-        } catch {
-            return LoadResult(
-                module: fallbackModule(
-                    cachedModule: cachedModule,
-                    errorDescription: error.localizedDescription
-                ),
-                succeeded: false,
-                resetDates: [],
-                quotaSnapshot: nil
-            )
-        }
     }
 
     private static func normalizedRefreshInterval(_ interval: TimeInterval) -> TimeInterval {

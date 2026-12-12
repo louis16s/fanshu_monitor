@@ -4,6 +4,35 @@ import Testing
 @testable import FanshuMonitor
 
 struct CodexQuotaSamplerRetryTests {
+    @Test(.timeLimit(.minutes(1))) func releasedRequestCannotOverwriteNewQuota() async throws {
+        let auth = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data(#"{"tokens":{"access_token":"fake"}}"#.utf8).write(to: auth)
+        defer { try? FileManager.default.removeItem(at: auth) }
+        let started = AsyncStream<Void>.makeStream()
+        let calls = CodexRetryCounter()
+        let saves = CodexRetryCounter()
+        let client = CodexUsageClient(authFileURL: auth, transport: { request in
+            let url = try #require(request.url)
+            let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+            if calls.increment() == 1 {
+                started.continuation.finish()
+                // Simulate a transport that still delivers a response after cancellation.
+                try? await Task.sleep(for: .seconds(10))
+                return (Data(#"{"rate_limit":{"primary_window":{"used_percent":90}}}"#.utf8), response)
+            }
+            return (Data(#"{"rate_limit":{"primary_window":{"used_percent":20}}}"#.utf8), response)
+        })
+        let sampler = CodexQuotaSampler(client: client, saveReport: { _ in _ = saves.increment() })
+        async let old = sampler.sample(previous: nil)
+        for await _ in started.stream {}
+        await sampler.release()
+        _ = await old
+        #expect(saves.value == 0)
+        let current = await sampler.sample(previous: nil)
+        #expect(current.samples == [80])
+        #expect(saves.value == 1)
+    }
+
     @Test func historyCountsCommittedSuccessfulRequestsRatherThanReads() async throws {
         let auth = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try Data(#"{"tokens":{"access_token":"fake"}}"#.utf8).write(to: auth)
