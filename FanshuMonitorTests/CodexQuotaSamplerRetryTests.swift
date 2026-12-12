@@ -135,7 +135,8 @@ struct CodexQuotaSamplerRetryTests {
         #expect(await sampler.scheduledRetryRefreshDate() == nil)
     }
 
-    @Test func accountSelectionAndFailedResetUseExistingBackoff() async throws {
+    @Test(arguments: [false, true])
+    func accountSelectionAndFailedResetUseExistingBackoff(force: Bool) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -157,8 +158,12 @@ struct CodexQuotaSamplerRetryTests {
         })
         let original = await sampler.sample(previous: nil)
         #expect(await sampler.scheduledResetRefreshDate() == Date(timeIntervalSince1970: 1080))
-        clock.advance(by: 80)
-        let failed = await sampler.sample(previous: original, force: true)
+        clock.advance(by: 79)
+        _ = await sampler.sample(previous: original)
+        #expect(counter.value == 1)
+        clock.advance(by: 1)
+        let failed = await sampler.sample(previous: original, force: force)
+        #expect(counter.value == 2)
         #expect(await sampler.scheduledResetRefreshDate() == nil)
         #expect(failed.value == original.value)
         _ = await sampler.sample(previous: failed)

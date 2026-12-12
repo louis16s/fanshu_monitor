@@ -650,8 +650,10 @@ final class MonitorStore: ObservableObject {
             } catch {
                 return
             }
-            guard !Task.isCancelled, let self else { return }
-            self.refreshCodexUsage(force: true)
+            // The sampler owns the deadline: a regular sample may already have consumed it.
+            guard !Task.isCancelled, let self,
+                  self.activeSamplingKinds.contains(.codex) else { return }
+            self.refreshCodexUsage(force: false)
         }
     }
 

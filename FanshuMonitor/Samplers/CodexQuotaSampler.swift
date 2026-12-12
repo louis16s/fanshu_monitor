@@ -104,14 +104,15 @@ actor CodexQuotaSampler {
 
         // Consume an elapsed one-shot deadline before starting or joining work.
         // A failed reset refresh must use retry backoff, not rearm a past date.
-        if let deadline = nextResetRefreshDate, deadline <= now() {
+        let resetDue = nextResetRefreshDate.map { $0 <= sampleDate } ?? false
+        if resetDue {
             nextResetRefreshDate = nil
         }
         if let inFlightRefresh {
             return await inFlightRefresh.task.value
         }
 
-        if !force, !shouldRefresh(interval: effectiveRefreshInterval(
+        if !force, !resetDue, !shouldRefresh(interval: effectiveRefreshInterval(
             defaultInterval: refreshInterval,
             adaptiveInterval: adaptiveRefreshInterval
         )) {
