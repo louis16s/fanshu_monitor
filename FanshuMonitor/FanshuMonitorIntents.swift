@@ -41,13 +41,17 @@ struct LockScreenNowIntent: AppIntent {
     static let description = IntentDescription("shortcut.lock-screen.description")
     static let openAppWhenRun = false
 
+    var requestNativeLock: @MainActor @Sendable () -> Bool = { DirectScreenLocker.requestNativeLock() }
+    var requestKeyboardLock: @MainActor @Sendable () -> Bool = { DirectScreenLocker.requestKeyboardLock() }
+    var sessionState: @MainActor @Sendable () -> SystemSessionState = { SystemSessionState.current() }
+
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let result = await LockScreenAttemptRunner.run(
             timing: .standard,
-            requestNativeLock: DirectScreenLocker.requestNativeLock,
-            requestKeyboardLock: DirectScreenLocker.requestKeyboardLock,
-            isScreenLocked: SystemSessionState.isScreenLocked
+            requestNativeLock: requestNativeLock,
+            requestKeyboardLock: requestKeyboardLock,
+            sessionState: sessionState
         )
         let key = result == .locked
             ? "shortcut.lock-screen.success"

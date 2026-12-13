@@ -22,9 +22,9 @@
     "applicationCategory": "UtilitiesApplication",
     "operatingSystem": "macOS 26+",
     "processorRequirements": "Apple Silicon",
-    "softwareVersion": "0.3.3",
+    "softwareVersion": "0.3.5",
     "url": "https://louis16s.github.io/fanshu_monitor/",
-    "downloadUrl": "https://github.com/louis16s/fanshu_monitor/releases/tag/v0.3.3",
+    "releaseNotes": "https://github.com/louis16s/fanshu_monitor/releases/tag/v0.3.5",
     "description": "A menu bar system monitor, external display controller, and scheduled lock utility for macOS",
     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
   }
@@ -50,14 +50,14 @@
         <img class="hero-logo" src="../images/icon-128.png" alt="Fanshu Monitor icon">
         <h1 id="hero-title">Your Mac<br>in one place</h1>
         <p>System health, external brightness, scheduled locking, mouse tools, and Codex usage in one quiet menu bar panel.</p>
-        <p>v0.3.5 preview: CPU readings refresh faster, and early GPU sampling brings readings to the panel sooner.</p>
-        <div class="hero-actions"><a class="button primary" href="https://github.com/louis16s/fanshu_monitor/releases/tag/v0.3.3" target="_blank" rel="noopener">Download v0.3.3</a><a class="button quiet" href="https://github.com/louis16s/fanshu_monitor" target="_blank" rel="noopener">View on GitHub</a></div>
+        <p>v0.3.5 refreshes CPU readings faster and samples GPU activity ahead of opening the panel.</p>
+        <div class="hero-actions"><a class="button primary" href="https://github.com/louis16s/fanshu_monitor/releases" target="_blank" rel="noopener">v0.3.5 Notes &amp; Source</a><a class="button quiet" href="https://github.com/louis16s/fanshu_monitor" target="_blank" rel="noopener">View on GitHub</a></div>
         <span class="requirement">Apple Silicon · macOS 26+ · macOS 27 verified</span>
       </div>
 
       <div class="hero-product" aria-label="Interactive Fanshu Monitor panel">
         <div class="app-panel" data-live-panel>
-          <div class="panel-topbar"><span class="live-dot"></span><strong>Fanshu Monitor · v0.3.5 Preview</strong><span class="panel-spacer"></span><span class="panel-mouse-status" aria-label="Mouse battery 95%"><i></i><b>95%</b></span><span class="panel-lock-icon" aria-label="Lock settings"><i></i></span><span>⚙︎</span><span>⏻</span><time>9:41</time></div>
+          <div class="panel-topbar"><span class="live-dot"></span><strong>Fanshu Monitor · v0.3.5</strong><span class="panel-spacer"></span><span class="panel-mouse-status" aria-label="Mouse battery 95%"><i></i><b>95%</b></span><span class="panel-lock-icon" aria-label="Lock settings"><i></i></span><span>⚙︎</span><span>⏻</span><time>9:41</time></div>
           <div class="monitor-module cpu-module"><div class="module-title"><span class="module-icon">▣</span><strong>CPU: <span data-live-value="cpu">14</span>%</strong><span class="sparkline orange"></span></div><div class="module-data"><span>System <b>7%</b></span><span>User <b>7%</b></span><span>Idle <b>86%</b></span><span>Temp <b>48°C</b></span></div></div>
           <div class="monitor-module memory-module"><div class="module-title"><span class="module-icon">▤</span><strong>UMA: <span data-live-value="memory">58</span>%</strong><span class="mini-meter"><i data-live-bar="memory"></i></span></div><div class="module-data"><span>Used <b>13.8 GB</b></span><span>Pressure <b>Normal</b></span><span>Compressed <b>1.42 GB</b></span><span>App <b>108 MB</b></span></div></div>
           <div class="monitor-module codex-module"><div class="module-title"><span class="module-icon">›_</span><strong>Codex Limits: Plus</strong><span class="mini-meter blue"><i style="width:72%"></i></span></div><div class="module-data compact"><span>5H <b>76%</b></span><span>Week <b>81%</b></span></div></div>
@@ -90,10 +90,10 @@
 
     <section class="faq-section" id="faq" aria-labelledby="faq-title"><div class="faq-heading reveal"><p class="section-label">Q&amp;A</p><h2 id="faq-title">Common questions</h2><p>The things people usually ask before installing</p></div><div class="faq-list reveal"><details><summary>Why does it need Accessibility permission?<span>＋</span></summary><p>F1/F2 takeover and mouse button mapping need access to system input events. Fanshu Monitor only uses this access while those features are enabled and does not record keyboard content.</p></details><details><summary>Can it control every external display?<span>＋</span></summary><p>The display, cable, and connection must support DDC/CI. Each display is classified independently, with a clear reason when control is unavailable.</p></details><details><summary>Will it use a lot of CPU in the background?<span>＋</span></summary><p>Hidden modules stop sampling. Expensive reads such as DDC, HID, and battery telemetry run on demand and use caches.</p></details><details><summary>Does scheduled locking start the screen saver first?<span>＋</span></summary><p>No. When a schedule is active, the app requests the system login lock directly and resumes policy evaluation after login.</p></details><details><summary>Which Macs are supported?<span>＋</span></summary><p>The current release targets Apple Silicon Macs running macOS 26.0 or later and has been build- and launch-verified on macOS 27.0.</p></details><details><summary>Is it free?<span>＋</span></summary><p>Fanshu Monitor is free and open source under the MIT License.</p></details></div></section>
 
-    <section class="download-section" id="download"><img src="../images/icon-128.png" alt="" class="download-logo reveal"><div class="reveal"><h2>Let your menu bar handle the details</h2><p>Free and open source. Requires Apple Silicon and macOS 26 or later.</p></div><div class="hero-actions reveal"><a class="button primary" href="https://github.com/louis16s/fanshu_monitor/releases" target="_blank" rel="noopener">Open Releases</a><a class="button quiet" href="https://github.com/louis16s/fanshu_monitor/issues" target="_blank" rel="noopener">Report an issue</a></div></section>
+    <section class="download-section" id="download"><img src="../images/icon-128.png" alt="" class="download-logo reveal"><div class="reveal"><h2>Let your menu bar handle the details</h2><p>Release notes and source are on GitHub. Build locally on an Apple Silicon Mac running macOS 26 or later.</p></div><div class="hero-actions reveal"><a class="button primary" href="https://github.com/louis16s/fanshu_monitor/releases" target="_blank" rel="noopener">Open Releases</a><a class="button quiet" href="https://github.com/louis16s/fanshu_monitor/issues" target="_blank" rel="noopener">Report an issue</a></div></section>
   </main>
 
-  <footer class="site-footer"><a class="brand" href="#top"><img src="../images/icon-128.png" alt=""><span>Fanshu Monitor</span></a><p>Made for Apple Silicon Macs · v0.3.5 Preview</p><div><a href="https://github.com/louis16s/fanshu_monitor" target="_blank" rel="noopener">GitHub</a><a href="https://github.com/louis16s/fanshu_monitor/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a><a href="../zh/" data-lang="zh">中文</a></div></footer>
+  <footer class="site-footer"><a class="brand" href="#top"><img src="../images/icon-128.png" alt=""><span>Fanshu Monitor</span></a><p>Made for Apple Silicon Macs · v0.3.5</p><div><a href="https://github.com/louis16s/fanshu_monitor" target="_blank" rel="noopener">GitHub</a><a href="https://github.com/louis16s/fanshu_monitor/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a><a href="../zh/" data-lang="zh">中文</a></div></footer>
   <script src="../assets/site.js"></script>
 </body>
 </html>

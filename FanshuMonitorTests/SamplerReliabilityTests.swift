@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Testing
 @testable import FanshuMonitor
@@ -52,6 +53,120 @@ struct SamplerReliabilityTests {
         #expect(CPUSampler.temperatureText(nil, previous: previous) == "--")
         #expect(CPUSampler.retainedTemperatureText(nil, previous: nil, lastKnown: "55°C") == "55°C")
         #expect(CPUSampler.retainedTemperatureText(nil, previous: nil, lastKnown: "NaN°C") == "--")
+    }
+
+    @Test func cpuLoadCanUseCacheWhileTemperatureReadIsBlocked() async throws {
+        let entered = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        let temp = CPUBackgroundTemperature(read: {
+            entered.signal()
+            _ = release.wait(timeout: .now() + 3)
+            return 54
+        })
+        defer { release.signal() }
+        #expect(temp.cachedTemperature(refresh: false) == nil)
+        #expect(entered.wait(timeout: .now() + .milliseconds(10)) == .timedOut)
+        #expect(temp.cachedTemperature(refresh: true) == nil)
+        #expect(entered.wait(timeout: .now() + .seconds(1)) == .success)
+        let clock = ContinuousClock()
+        let start = clock.now
+        #expect(temp.cachedTemperature(refresh: true) == nil)
+        #expect(start.duration(to: clock.now) < .milliseconds(250))
+        release.signal()
+        for _ in 0..<100 {
+            if temp.cachedTemperature(refresh: false) == 54 { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(temp.cachedTemperature(refresh: false) == 54)
+        #expect(entered.wait(timeout: .now() + .milliseconds(10)) == .timedOut)
+    }
+
+    @Test func foregroundCPUDoesNotUseAnOldBackgroundBaseline() {
+        #expect(CPUSampler.needsForegroundBaseline(from: 0, to: 5_000_000_000, panelVisible: true))
+        #expect(!CPUSampler.needsForegroundBaseline(from: 0, to: 5_000_000_000, panelVisible: false))
+        #expect(!CPUSampler.needsForegroundBaseline(from: 0, to: 800_000_000, panelVisible: true))
+        #expect(CPUSampler.needsForegroundBaseline(from: 10, to: 5, panelVisible: false))
+    }
+
+    @Test func foregroundCPULoadUsesFirstUsableShortWindowAndKeepsWarmValueOnReopen() {
+        let context = MonitorSamplingContext(enabledMetricIDs: [], panelVisible: true)
+        var time: UInt64 = 0
+        var ticks: (UInt32, UInt32, UInt32, UInt32) = (100, 100, 100, 100)
+        var reads = 0
+        let sampler = CPUSampler(uptime: { time }, readCPULoad: {
+            reads += 1
+            return (host_cpu_load_info(cpu_ticks: ticks), 1)
+        })
+        let cold = sampler.sample(previous: nil, context: context)
+        #expect(cold.summary == "--")
+        time = 150_000_000
+        ticks = (115, 100, 105, 100)
+        #expect(sampler.sample(previous: cold, context: context) == cold)
+        #expect(reads == 1)
+
+        time = 350_000_000
+        ticks = (125, 105, 170, 100)
+        let first = sampler.sample(previous: cold, context: context)
+        #expect(first.summary == "30%")
+
+        time = 5_000_000_000
+        ticks = (225, 205, 1_170, 100)
+        #expect(sampler.sample(previous: first, context: context) == first)
+        time = 5_350_000_000
+        ticks = (285, 225, 1_190, 100)
+        let second = sampler.sample(previous: first, context: context)
+        #expect(second.summary == "80%")
+    }
+
+    @Test func foregroundCPUDoesNotPublishATinyOrStalledTickWindow() {
+        let context = MonitorSamplingContext(enabledMetricIDs: [], panelVisible: true)
+        var time: UInt64 = 0
+        var ticks: (UInt32, UInt32, UInt32, UInt32) = (100, 100, 100, 100)
+        let sampler = CPUSampler(uptime: { time }, readCPULoad: {
+            (host_cpu_load_info(cpu_ticks: ticks), 1)
+        })
+        let cold = sampler.sample(previous: nil, context: context)
+        time = 200_000_000
+        #expect(sampler.sample(previous: cold, context: context) == cold)
+        time = 350_000_000
+        ticks = (110, 100, 190, 100)
+        #expect(sampler.sample(previous: cold, context: context).summary == "10%")
+    }
+
+    @Test func rawPerCoreCPUCountersAggregateWithUnsignedWrapAndStrictShape() throws {
+        let buffer: [integer_t] = [-1, 4, 10, 1, 2, 6, 20, 3]
+        let summary = try #require(buffer.withUnsafeBufferPointer {
+            CPUSampler.aggregateCoreTicks($0, cores: 2)
+        })
+        #expect(summary.cpu_ticks.0 == 1)
+        #expect(summary.cpu_ticks.1 == 10)
+        #expect(summary.cpu_ticks.2 == 30)
+        #expect(summary.cpu_ticks.3 == 4)
+        #expect(buffer.withUnsafeBufferPointer { CPUSampler.aggregateCoreTicks($0, cores: 3) } == nil)
+    }
+
+    @Test func processorCountChangeRebuildsInsteadOfPublishingARolloverSpike() {
+        let context = MonitorSamplingContext(enabledMetricIDs: [], panelVisible: true)
+        var time: UInt64 = 0
+        var cores = 2
+        var ticks: (UInt32, UInt32, UInt32, UInt32) = (100, 100, 100, 100)
+        let sampler = CPUSampler(uptime: { time }, readCPULoad: {
+            (host_cpu_load_info(cpu_ticks: ticks), cores)
+        })
+        let cold = sampler.sample(previous: nil, context: context)
+        time = 350_000_000
+        ticks = (150, 100, 150, 100)
+        let first = sampler.sample(previous: cold, context: context)
+        #expect(first.summary == "50%")
+
+        time = 700_000_000
+        cores = 1
+        ticks = (10, 10, 10, 10)
+        #expect(sampler.sample(previous: first, context: context) == first)
+
+        time = 1_050_000_000
+        ticks = (10, 20, 100, 10)
+        #expect(sampler.sample(previous: first, context: context).summary == "10%")
     }
 
     @Test func gpuMissingDetailsAreUnknownAndZeroRemainsReal() {

@@ -5,6 +5,13 @@ nonisolated enum MonitorSamplingPolicy {
         visibleKinds.contains(.codex)
     }
 
+    // GPU uses the same registry read and metric set in either context.
+    // Let a warm-up already in progress complete instead of dropping its
+    // result just when the panel wants to show its first sample.
+    static func panelTransitionCarryover(visibleKinds: Set<MonitorKind>) -> Set<MonitorKind> {
+        visibleKinds.intersection([.gpu])
+    }
+
     static func activeKinds(
         visibleKinds: Set<MonitorKind>,
         panelVisible: Bool,
@@ -29,11 +36,15 @@ nonisolated enum MonitorSamplingPolicy {
         case .codex, .codexWeekly:
             ringKinds = [.codex]
         }
-        return visibleKinds.intersection(ringKinds)
+        // GPU values come from one lightweight registry snapshot. Warm the
+        // visible GPU module at its background cadence even for other rings.
+        return visibleKinds.intersection(ringKinds.union([.gpu]))
     }
 }
 
 final class MonitorRefreshSchedule {
+    static let foregroundCPUInterval: TimeInterval = 0.35
+
     let tickInterval: TimeInterval
 
     private var intervals: [MonitorKind: TimeInterval]
@@ -50,11 +61,17 @@ final class MonitorRefreshSchedule {
         self.intervals = intervals
     }
 
-    func dueKinds(at date: Date, visibleKinds: Set<MonitorKind>? = nil, panelVisible: Bool = true) -> [MonitorKind] {
+    func dueKinds(
+        at date: Date, visibleKinds: Set<MonitorKind>? = nil,
+        panelVisible: Bool = true, isTimerTick: Bool = false
+    ) -> [MonitorKind] {
         let kinds = visibleKinds ?? Set(MonitorKind.allCases)
         let dueKinds = MonitorKind.allCases.filter { kind in
             guard kinds.contains(kind) else { return false }
             let interval = effectiveInterval(for: kind, panelVisible: panelVisible)
+            // The repeating timer already paces these modules. Rechecking elapsed
+            // wall time would skip the tick after a slightly delayed delivery.
+            if isTimerTick && panelVisible && interval <= tickInterval { return true }
             guard let lastRefreshDate = lastRefreshDates[kind] else {
                 return true
             }
@@ -94,6 +111,10 @@ final class MonitorRefreshSchedule {
 
     func setInterval(_ interval: TimeInterval, for kind: MonitorKind) {
         intervals[kind] = max(tickInterval, interval)
+    }
+
+    static func dedicatedCPUInterval(panelVisible: Bool, visibleKinds: Set<MonitorKind>) -> TimeInterval? {
+        panelVisible && visibleKinds.contains(.cpu) ? foregroundCPUInterval : nil
     }
 
     func timerInterval(panelVisible: Bool) -> TimeInterval {

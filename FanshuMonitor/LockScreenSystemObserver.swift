@@ -12,6 +12,8 @@ final class LockScreenSystemObserver {
     struct Handlers {
         let didWake: Handler
         let willSleep: Handler
+        let screensDidSleep: Handler
+        let screensDidWake: Handler
         let sessionBecameActive: Handler
         let sessionResignedActive: Handler
         let timeChanged: Handler
@@ -37,7 +39,6 @@ final class LockScreenSystemObserver {
 
     func start(using handlers: Handlers) {
         powerSourceHandler = handlers.powerSourceChanged
-        setPowerSourceObserving(true)
         guard observesSystemNotifications else { return }
         guard workspaceObservers.isEmpty,
               systemObservers.isEmpty,
@@ -47,25 +48,31 @@ final class LockScreenSystemObserver {
 
         let workspaceCenter = NSWorkspace.shared.notificationCenter
         workspaceObservers = [
+            workspaceCenter.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { handlers.screensDidSleep() }
+            },
+            workspaceCenter.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { handlers.screensDidWake() }
+            },
             workspaceCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in
-                Task { @MainActor in handlers.didWake() }
+                MainActor.assumeIsolated { handlers.didWake() }
             },
             workspaceCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { _ in
-                Task { @MainActor in handlers.willSleep() }
+                MainActor.assumeIsolated { handlers.willSleep() }
             },
             workspaceCenter.addObserver(forName: NSWorkspace.sessionDidBecomeActiveNotification, object: nil, queue: .main) { _ in
-                Task { @MainActor in handlers.sessionBecameActive() }
+                MainActor.assumeIsolated { handlers.sessionBecameActive() }
             },
             workspaceCenter.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main) { _ in
-                Task { @MainActor in handlers.sessionResignedActive() }
+                MainActor.assumeIsolated { handlers.sessionResignedActive() }
             }
         ]
         systemObservers = [
             NotificationCenter.default.addObserver(forName: NSNotification.Name.NSSystemTimeZoneDidChange, object: nil, queue: .main) { _ in
-                Task { @MainActor in handlers.timeChanged() }
+                MainActor.assumeIsolated { handlers.timeChanged() }
             },
             NotificationCenter.default.addObserver(forName: NSNotification.Name.NSSystemClockDidChange, object: nil, queue: .main) { _ in
-                Task { @MainActor in handlers.timeChanged() }
+                MainActor.assumeIsolated { handlers.timeChanged() }
             }
         ]
 
@@ -76,19 +83,19 @@ final class LockScreenSystemObserver {
                 object: nil,
                 queue: .main
             ) { _ in
-                Task { @MainActor in handlers.screenLocked() }
+                MainActor.assumeIsolated { handlers.screenLocked() }
             },
             distributedCenter.addObserver(
                 forName: Notification.Name("com.apple.screenIsUnlocked"),
                 object: nil,
                 queue: .main
             ) { _ in
-                Task { @MainActor in handlers.screenUnlocked() }
+                MainActor.assumeIsolated { handlers.screenUnlocked() }
             }
         ]
 
         sessionWatchdogTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { _ in
-            Task { @MainActor in handlers.sessionWatchdog() }
+            MainActor.assumeIsolated { handlers.sessionWatchdog() }
         }
         sessionWatchdogTimer?.tolerance = 5
     }
@@ -113,7 +120,7 @@ final class LockScreenSystemObserver {
             let observer = Unmanaged<LockScreenSystemObserver>
                 .fromOpaque(context)
                 .takeUnretainedValue()
-            Task { @MainActor in
+            MainActor.assumeIsolated {
                 observer.powerSourceHandler?()
             }
         }, context)?.takeRetainedValue()

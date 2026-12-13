@@ -30,30 +30,28 @@ enum LockScreenAttemptRunner {
         timing: LockScreenAttemptTiming,
         requestNativeLock: @MainActor @Sendable () -> Bool,
         requestKeyboardLock: @MainActor @Sendable () -> Bool,
-        isScreenLocked: @MainActor @Sendable () -> Bool,
-        shouldContinue: @MainActor @Sendable () -> Bool = { true }
+        sessionState: @MainActor @Sendable () -> SystemSessionState,
+        shouldContinue: @MainActor @Sendable () -> Bool = { true },
+        stillIdle: @MainActor @Sendable () -> Bool = { true }
     ) async -> LockScreenAttemptResult {
-        guard !Task.isCancelled, shouldContinue() else { return .cancelled }
-        if isScreenLocked() { return .locked }
+        guard !Task.isCancelled else { return .cancelled }
+        if sessionState() == .locked { return .locked }
+        guard shouldContinue(), stillIdle() else { return .cancelled }
         let nativeRequested = requestNativeLock()
-        var keyboardRequested = false
-        if !nativeRequested {
-            guard !Task.isCancelled, shouldContinue() else { return .cancelled }
-            AppLogger.lockScreen.warning("Native lock service unavailable; trying keyboard fallback")
-            keyboardRequested = requestKeyboardLock()
-            if !keyboardRequested { return .failed }
-        }
-
         for poll in 0...timing.maximumPollCount {
-            guard !Task.isCancelled, shouldContinue() else { return .cancelled }
-            if isScreenLocked() { return .locked }
+            guard !Task.isCancelled else { return .cancelled }
+            if sessionState() == .locked { return .locked }
 
-            if nativeRequested,
-               !keyboardRequested,
-               poll == timing.keyboardFallbackPoll {
-                guard shouldContinue() else { return .cancelled }
-                AppLogger.lockScreen.warning("Native lock was not confirmed; trying keyboard fallback")
-                keyboardRequested = requestKeyboardLock()
+            guard shouldContinue() else { return .cancelled }
+
+            // Both immediate and delayed fallback pass through the same final check.
+            if poll == (nativeRequested ? timing.keyboardFallbackPoll : 0) {
+                // Only sample idle before sending input. A posted shortcut can reset it.
+                guard stillIdle() else { return .cancelled }
+                let latest = sessionState()
+                if latest == .locked { return .locked }
+                guard latest == .unlocked else { return .failed }
+                if !requestKeyboardLock(), !nativeRequested { return .failed }
             }
 
             guard poll < timing.maximumPollCount else { break }
@@ -111,35 +109,53 @@ final class LockScreenPolicyController: ObservableObject {
     private let nowProvider: @MainActor @Sendable () -> Date
     private var transitionTimer: Timer?
     private var idleLockTimer: Timer?
-    private var lockAttemptTask: Task<Void, Never>?
-    private var recoveryTask: Task<Void, Never>?
-    private var environmentMaintenanceTimer: Timer?
-    private var baselineRestoreRetryTimer: Timer?
-    private var lastAppliedConfiguration: AppliedConfiguration?
+    private(set) var lockAttemptTask: Task<Void, Never>?
+    private(set) var recoveryTask: Task<Void, Never>?
+    private(set) var environmentMaintenanceTimer: Timer?
+    private(set) var baselineRestoreRetryTimer: Timer?
     private var baselineIsRestored = false
     private var didRequestLockForCurrentIdlePeriod = false
     private let idleSecondsProvider: @MainActor @Sendable () -> TimeInterval
     private let requestNativeLock: @MainActor @Sendable () -> Bool
     private let requestKeyboardLock: @MainActor @Sendable () -> Bool
-    private let screenLockedProvider: @MainActor @Sendable () -> Bool
+    private let sessionState: @MainActor @Sendable () -> SystemSessionState
     private let powerSourceProvider: @MainActor @Sendable () -> SystemPowerSourceState
     private let attemptTiming: LockScreenAttemptTiming
     private let recoveryDelay: Duration
     private let baselineRestoreRetryInterval: TimeInterval
     private let environment: LockScreenSystemEnvironment
     private var isSleeping = false
+    private var screensSleeping = false
+    private var awaitingConsole = false
     private var isSessionActive = true
 
-    private struct AppliedConfiguration: Equatable {
-        let policyID: LockScreenPolicy.ID
-        let idleSeconds: Int
+    private func checkedSessionState() -> SystemSessionState {
+        let state = sessionState()
+        if state == .locked { return .locked }
+        guard !isSleeping, !screensSleeping, isSessionActive else { return .unknown }
+        return state
+    }
+
+    private func requireAwakeConsole() -> Bool {
+        switch checkedSessionState() {
+        case .unlocked:
+            awaitingConsole = false
+            return true
+        case .locked:
+            markSessionLocked()
+        case .unknown, .displayOff:
+            awaitingConsole = true
+            pausePolicy()
+            status = .sessionInactive
+        }
+        return false
     }
 
     init(
         idleSecondsProvider: @escaping @MainActor @Sendable () -> TimeInterval = SystemIdleTime.secondsSinceLastInput,
         requestNativeLock: @escaping @MainActor @Sendable () -> Bool = DirectScreenLocker.requestNativeLock,
         requestKeyboardLock: @escaping @MainActor @Sendable () -> Bool = DirectScreenLocker.requestKeyboardLock,
-        screenLockedProvider: @escaping @MainActor @Sendable () -> Bool = SystemSessionState.isScreenLocked,
+        sessionState: @escaping @MainActor @Sendable () -> SystemSessionState = SystemSessionState.current,
         powerSourceProvider: @escaping @MainActor @Sendable () -> SystemPowerSourceState = SystemPowerSource.currentState,
         attemptTiming: LockScreenAttemptTiming = .standard,
         recoveryDelay: Duration = .seconds(1),
@@ -152,7 +168,7 @@ final class LockScreenPolicyController: ObservableObject {
         self.idleSecondsProvider = idleSecondsProvider
         self.requestNativeLock = requestNativeLock
         self.requestKeyboardLock = requestKeyboardLock
-        self.screenLockedProvider = screenLockedProvider
+        self.sessionState = sessionState
         self.powerSourceProvider = powerSourceProvider
         self.attemptTiming = attemptTiming
         self.recoveryDelay = recoveryDelay
@@ -165,6 +181,9 @@ final class LockScreenPolicyController: ObservableObject {
 
     func configure(settings: MonitorSettings) {
         tearDown()
+        activePolicy = nil
+        didRequestLockForCurrentIdlePeriod = false
+        baselineIsRestored = false
         self.settings = settings
         AppLogger.lockScreen.notice(
             "Lock policy controller configured; enabled: \(settings.lockScreenPoliciesEnabled, privacy: .public)"
@@ -175,7 +194,11 @@ final class LockScreenPolicyController: ObservableObject {
         .sink { [weak self, weak settings] enabled in
             guard let self, let settings else { return }
             if enabled {
-                DispatchQueue.main.async { [weak self] in self?.reevaluate() }
+                DispatchQueue.main.async { [weak self, weak settings] in
+                    guard let self, let settings, self.settings === settings,
+                          settings.lockScreenPoliciesEnabled else { return }
+                    self.reevaluate()
+                }
             } else {
                 self.deactivatePolicies(using: settings)
             }
@@ -192,7 +215,7 @@ final class LockScreenPolicyController: ObservableObject {
     }
 
     func lockNow() {
-        guard !screenLockedProvider() else {
+        guard sessionState() != .locked else {
             markSessionLocked()
             return
         }
@@ -205,7 +228,7 @@ final class LockScreenPolicyController: ObservableObject {
                 timing: self.attemptTiming,
                 requestNativeLock: self.requestNativeLock,
                 requestKeyboardLock: self.requestKeyboardLock,
-                isScreenLocked: self.screenLockedProvider
+                sessionState: self.checkedSessionState
             )
             guard !Task.isCancelled else { return }
 
@@ -215,6 +238,7 @@ final class LockScreenPolicyController: ObservableObject {
             case .failed:
                 guard self.status == .locking else { return }
                 self.lockAttemptTask = nil
+                if self.settings?.lockScreenPoliciesEnabled == true, !self.requireAwakeConsole() { return }
                 self.status = .lockFailed
                 AppLogger.lockScreen.error("Manual lock request was not confirmed")
             case .cancelled:
@@ -280,9 +304,10 @@ final class LockScreenPolicyController: ObservableObject {
             deactivatePolicies(using: settings)
             return
         }
-        guard !isSleeping, isSessionActive else { return }
-
         setSystemEventObserving(true)
+        guard !isSleeping, !screensSleeping, isSessionActive, recoveryTask == nil,
+              requireAwakeConsole() else { return }
+        setPowerSourceObserving(true)
 
         let powerSource = powerSourceProvider()
         let resolution = LockScreenPolicyResolver.resolve(
@@ -317,26 +342,22 @@ final class LockScreenPolicyController: ObservableObject {
 
         cancelBaselineRestoreRetry()
         captureBaselineIfNeeded(using: settings)
-        let configuration = AppliedConfiguration(
-            policyID: policy.id,
-            idleSeconds: policy.idleMinutes * 60
-        )
-        if configuration != lastAppliedConfiguration {
+        if activePolicy != policy {
             cancelIdleLockTimer()
             cancelLockAttempt()
             didRequestLockForCurrentIdlePeriod = false
-            lastAppliedConfiguration = configuration
+            environmentMaintenanceTimer?.invalidate()
+            environmentMaintenanceTimer = nil
         }
         activePolicy = policy
-        maintainDirectLockEnvironment(for: policy)
         baselineIsRestored = false
+        guard maintainDirectLockEnvironment(for: policy) else { return }
         if lockAttemptTask == nil,
-           !screenLockedProvider(),
            !status.isEnvironmentFailure {
             status = .active(timeRange: policy.timeRangeText, idleMinutes: policy.idleMinutes)
         }
-        scheduleIdleLock(for: policy)
         scheduleNextTransition(after: now, policies: enabledPolicies)
+        scheduleIdleLock(for: policy)
     }
 
     private func scheduleNextTransition(after date: Date, policies: [LockScreenPolicy]) {
@@ -351,7 +372,7 @@ final class LockScreenPolicyController: ObservableObject {
 
         let interval = max(1, transition.timeIntervalSince(date) + 0.5)
         transitionTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: false) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.reevaluate() }
+            MainActor.assumeIsolated { self?.reevaluate() }
         }
     }
 
@@ -362,7 +383,13 @@ final class LockScreenPolicyController: ObservableObject {
     }
 
     private func deactivatePolicies(using settings: MonitorSettings) {
-        setSystemEventObserving(false)
+        // Keep the matching wake notification while paused. A settings toggle
+        // is not evidence that the system or display woke up.
+        if !isSleeping && !screensSleeping {
+            setSystemEventObserving(false)
+            isSessionActive = true
+        }
+        awaitingConsole = false
         cancelIdleLockTimer()
         cancelLockAttempt()
         cancelRecoveryTask()
@@ -376,12 +403,10 @@ final class LockScreenPolicyController: ObservableObject {
 
     private func scheduleIdleLock(for policy: LockScreenPolicy) {
         cancelIdleLockTimer()
-        if screenLockedProvider() {
-            markSessionLocked()
-            return
-        }
+        guard requireAwakeConsole() else { return }
         let threshold = TimeInterval(policy.idleMinutes * 60)
-        let idleSeconds = max(0, idleSecondsProvider())
+        let sample = idleSecondsProvider()
+        let idleSeconds = sample.isFinite ? max(0, sample) : 0
 
         if idleSeconds >= threshold {
             guard !didRequestLockForCurrentIdlePeriod else { return }
@@ -400,9 +425,7 @@ final class LockScreenPolicyController: ObservableObject {
 
     private func scheduleIdleLockRetry(after delay: TimeInterval) {
         idleLockTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.handleIdleDeadline()
-            }
+            MainActor.assumeIsolated { self?.handleIdleDeadline() }
         }
     }
 
@@ -417,7 +440,7 @@ final class LockScreenPolicyController: ObservableObject {
 
     private func canContinueLockAttempt(for policy: LockScreenPolicy) -> Bool {
         guard let settings, settings.lockScreenPoliciesEnabled,
-              !isSleeping, isSessionActive, status == .locking else { return false }
+              status == .locking, checkedSessionState() == .unlocked else { return false }
         let selected = LockScreenPolicyResolver.resolve(
             policies: settings.lockScreenPolicies,
             at: nowProvider(),
@@ -435,9 +458,13 @@ final class LockScreenPolicyController: ObservableObject {
                 timing: self.attemptTiming,
                 requestNativeLock: self.requestNativeLock,
                 requestKeyboardLock: self.requestKeyboardLock,
-                isScreenLocked: self.screenLockedProvider,
+                sessionState: self.checkedSessionState,
                 shouldContinue: { [weak self] in
                     self?.canContinueLockAttempt(for: policy) == true
+                },
+                stillIdle: {
+                    let idle = self.idleSecondsProvider()
+                    return idle.isFinite && idle >= TimeInterval(policy.idleMinutes * 60)
                 }
             )
             guard !Task.isCancelled,
@@ -452,6 +479,7 @@ final class LockScreenPolicyController: ObservableObject {
             case .failed:
                 self.lockAttemptTask = nil
                 self.didRequestLockForCurrentIdlePeriod = false
+                guard self.requireAwakeConsole() else { return }
                 self.status = .lockFailed
                 AppLogger.lockScreen.error("The system did not confirm the lock request")
                 self.scheduleIdleLockRetry(after: self.attemptTiming.retryDelay)
@@ -469,21 +497,24 @@ final class LockScreenPolicyController: ObservableObject {
     }
 
     private func markSessionLocked() {
-        cancelLockAttempt()
-        stopDirectLockEnvironment()
+        pausePolicy()
+        if settings?.lockScreenPoliciesEnabled == true { isSessionActive = false }
         status = .locked
         AppLogger.lockScreen.notice("System session lock confirmed")
     }
 
-    private func maintainDirectLockEnvironment(for policy: LockScreenPolicy) {
+    private func maintainDirectLockEnvironment(for policy: LockScreenPolicy) -> Bool {
+        guard requireAwakeConsole() else { return false }
         let fallbackIdleSeconds = min(86_400, policy.idleMinutes * 60 + 60)
         let screenSaverReady: Bool
         if environment.idleLockFallbackMatches(fallbackIdleSeconds) {
             screenSaverReady = true
         } else {
+            guard requireAwakeConsole() else { return false }
             screenSaverReady = environment.prepareIdleLockFallback(fallbackIdleSeconds)
             refreshSystemSettings()
         }
+        guard requireAwakeConsole() else { return false }
         let assertionReady = environment.acquireDisplaySleepAssertion()
 
         if !screenSaverReady {
@@ -496,13 +527,22 @@ final class LockScreenPolicyController: ObservableObject {
             status = .active(timeRange: policy.timeRangeText, idleMinutes: policy.idleMinutes)
         }
 
-        guard environmentMaintenanceTimer == nil else { return }
-        environmentMaintenanceTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self, let policy = self.activePolicy else { return }
-                self.maintainDirectLockEnvironment(for: policy)
+        if environmentMaintenanceTimer == nil {
+            environmentMaintenanceTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] timer in
+                MainActor.assumeIsolated { self?.handleMaintenance(timer) }
             }
         }
+        return true
+    }
+
+    func handleMaintenance(_ timer: Timer) {
+        guard timer === environmentMaintenanceTimer, let settings, settings.lockScreenPoliciesEnabled,
+              let policy = activePolicy, requireAwakeConsole() else { return }
+        // A pending edit or boundary belongs to the next policy evaluation.
+        guard LockScreenPolicyResolver.resolve(
+            policies: settings.lockScreenPolicies, at: nowProvider(), powerSource: powerSourceProvider()
+        ).selectedPolicy == policy else { return }
+        _ = maintainDirectLockEnvironment(for: policy)
     }
 
     private func stopDirectLockEnvironment() {
@@ -524,7 +564,6 @@ final class LockScreenPolicyController: ObservableObject {
                 scheduleBaselineRestoreRetry()
                 return false
             }
-            lastAppliedConfiguration = nil
             baselineIsRestored = true
         }
         cancelBaselineRestoreRetry()
@@ -539,22 +578,28 @@ final class LockScreenPolicyController: ObservableObject {
         baselineRestoreRetryTimer = Timer.scheduledTimer(
             withTimeInterval: baselineRestoreRetryInterval,
             repeats: false
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self, let settings = self.settings else { return }
-                self.baselineRestoreRetryTimer = nil
-                guard self.restoreBaseline(using: settings) else { return }
-
-                if !settings.lockScreenPoliciesEnabled {
-                    self.status = .disabled
-                } else if !self.isSessionActive {
-                    self.status = .sessionInactive
-                } else if !self.isSleeping {
-                    self.reevaluate()
-                }
-            }
+        ) { [weak self] timer in
+            MainActor.assumeIsolated { self?.handleRestoreRetry(timer) }
         }
         baselineRestoreRetryTimer?.tolerance = min(5, baselineRestoreRetryInterval * 0.2)
+    }
+
+    func handleRestoreRetry(_ timer: Timer) {
+        guard timer === baselineRestoreRetryTimer, let settings else { return }
+        cancelBaselineRestoreRetry()
+        // An enabled policy owns the decision to restore, including during debounce.
+        if settings.lockScreenPoliciesEnabled {
+            guard !isSleeping, !screensSleeping, recoveryTask == nil else { return }
+            if !isSessionActive {
+                if status != .locked, restoreBaseline(using: settings) { status = .sessionInactive }
+            } else if LockScreenPolicyResolver.resolve(
+                policies: settings.lockScreenPolicies, at: nowProvider(), powerSource: powerSourceProvider()
+            ).selectedPolicy == nil {
+                reevaluate()
+            }
+        } else if restoreBaseline(using: settings) {
+            status = .disabled
+        }
     }
 
     private func cancelBaselineRestoreRetry() {
@@ -571,6 +616,8 @@ final class LockScreenPolicyController: ObservableObject {
         systemObserver.start(using: LockScreenSystemObserver.Handlers(
             didWake: { [weak self] in self?.handleSystemDidWake() },
             willSleep: { [weak self] in self?.handleSystemWillSleep() },
+            screensDidSleep: { [weak self] in self?.handleScreensDidSleep() },
+            screensDidWake: { [weak self] in self?.handleScreensDidWake() },
             sessionBecameActive: { [weak self] in self?.handleSessionDidBecomeActive() },
             sessionResignedActive: { [weak self] in self?.handleSessionDidResignActive() },
             timeChanged: { [weak self] in self?.reevaluate() },
@@ -588,6 +635,22 @@ final class LockScreenPolicyController: ObservableObject {
     func handleSystemWillSleep() {
         AppLogger.lockScreen.notice("System will sleep; pausing lock policy")
         isSleeping = true
+        pausePolicy()
+    }
+
+    func handleScreensDidSleep() {
+        screensSleeping = true
+        pausePolicy()
+    }
+
+    func handleScreensDidWake() {
+        screensSleeping = false
+        guard !isSleeping, recoveryTask == nil else { return }
+        reevaluate()
+    }
+
+    private func pausePolicy() {
+        didRequestLockForCurrentIdlePeriod = false
         cancelRecoveryTask()
         cancelTransitionTimer()
         cancelIdleLockTimer()
@@ -599,6 +662,10 @@ final class LockScreenPolicyController: ObservableObject {
     func handleSystemDidWake() {
         AppLogger.lockScreen.notice("System did wake; scheduling lock policy recovery")
         isSleeping = false
+        guard settings?.lockScreenPoliciesEnabled == true else {
+            reevaluate()
+            return
+        }
         scheduleRecovery(after: recoveryDelay)
     }
 
@@ -618,15 +685,10 @@ final class LockScreenPolicyController: ObservableObject {
     func handleSessionDidResignActive() {
         AppLogger.lockScreen.notice("User session resigned active state")
         isSessionActive = false
-        cancelTransitionTimer()
-        setPowerSourceObserving(false)
-        if screenLockedProvider() {
+        if sessionState() == .locked {
             markSessionLocked()
         } else {
-            cancelIdleLockTimer()
-            cancelLockAttempt()
-            stopDirectLockEnvironment()
-            didRequestLockForCurrentIdlePeriod = false
+            pausePolicy()
             if let settings, restoreBaseline(using: settings) {
                 status = .sessionInactive
             }
@@ -634,33 +696,32 @@ final class LockScreenPolicyController: ObservableObject {
     }
 
     func handleScreenDidLock() {
-        isSessionActive = false
-        cancelTransitionTimer()
-        setPowerSourceObserving(false)
         markSessionLocked()
     }
 
     func reconcileSessionState() {
-        guard settings?.lockScreenPoliciesEnabled == true else { return }
-        let isLocked = screenLockedProvider()
-        if isLocked, status != .locked {
-            AppLogger.lockScreen.warning("Session watchdog recovered a missed lock notification")
-            handleScreenDidLock()
-        } else if !isLocked, status == .locked {
-            AppLogger.lockScreen.warning("Session watchdog recovered a missed unlock notification")
-            handleSessionDidBecomeActive()
+        guard settings?.lockScreenPoliciesEnabled == true, !isSleeping, recoveryTask == nil else { return }
+        switch sessionState() {
+        case .locked:
+            if status != .locked { markSessionLocked() }
+        case .unlocked:
+            guard !screensSleeping else { return }
+            if status == .locked {
+                handleSessionDidBecomeActive()
+            } else if awaitingConsole && isSessionActive {
+                reevaluate()
+            }
+        case .displayOff, .unknown:
+            if isSessionActive && !screensSleeping && !awaitingConsole { _ = requireAwakeConsole() }
         }
     }
 
     func prepareForTermination() {
-        cancelIdleLockTimer()
-        cancelLockAttempt()
-        cancelRecoveryTask()
-        cancelBaselineRestoreRetry()
-        stopDirectLockEnvironment()
+        tearDown()
         if let settings {
             restoreBaselineForTermination(using: settings)
         }
+        settings = nil
     }
 
     private func restoreBaselineForTermination(using settings: MonitorSettings) {
@@ -671,7 +732,6 @@ final class LockScreenPolicyController: ObservableObject {
         }
         settings.lockScreenBaseline = nil
         baselineIsRestored = true
-        lastAppliedConfiguration = nil
     }
 
     private func scheduleRecovery(after delay: Duration) {
@@ -688,8 +748,7 @@ final class LockScreenPolicyController: ObservableObject {
                 AppLogger.lockScreen.notice("Lock policy recovery skipped while system is sleeping")
                 return
             }
-            self.lastAppliedConfiguration = nil
-            self.didRequestLockForCurrentIdlePeriod = false
+            guard self.isSessionActive, !self.screensSleeping else { return }
             AppLogger.lockScreen.notice("Lock policy recovery completed")
             self.reevaluate()
         }

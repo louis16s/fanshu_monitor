@@ -24,7 +24,7 @@ A macOS menu bar system monitor, external display controller, and scheduled lock
 
 Fanshu Monitor is a persistent Mac menu bar status panel. It brings together CPU, GPU, unified memory, power, Codex limits, mouse, and display status; routes F1/F2 brightness keys according to the display under your pointer; and can lock macOS directly on a schedule.
 
-Current version: `0.3.4`
+Current version: `0.3.5`
 
 ## Highlights
 
@@ -46,7 +46,7 @@ Current version: `0.3.4`
 
 ## Screenshots
 
-This is the current `0.3.4` website and live panel preview. Open the [website](https://louis16s.github.io/fanshu_monitor/) to interact with the display, lock, mouse, and Codex demos.
+This is the current `0.3.5` website and live panel preview. Open the [website](https://louis16s.github.io/fanshu_monitor/) to interact with the display, lock, mouse, and Codex demos.
 
 <p align="center">
   <img src="images/site-preview.png" width="900" alt="Fanshu Monitor website and live panel preview">

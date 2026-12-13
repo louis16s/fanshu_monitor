@@ -103,56 +103,56 @@ private final class PanelWindowVisibilityTrackingView: NSView {
         stopTracking(reportHidden: false)
         trackedWindow = window
         guard let window else {
-            report(visible: false)
+            reportCurrentVisibility()
             return
         }
 
         let tracker = WeakPanelWindowVisibilityTracker(self)
         visibilityObservation = window.observe(\.isVisible, options: [.initial, .new]) { _, _ in
             Task { @MainActor in
-                await Task.yield()
                 tracker.value?.reportCurrentVisibility()
             }
         }
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(windowDidOrderOffScreen(_:)),
-            name: NSWindow.willCloseNotification,
-            object: window
-        )
+        // SwiftUI MenuBarExtra can order its window in/out without a useful
+        // isVisible KVO callback. Key/occlusion notifications are independent
+        // wake-ups; actual visibility still comes from the tracked NSWindow.
+        for name in [NSWindow.didBecomeKeyNotification,
+                     NSWindow.didChangeOcclusionStateNotification,
+                     NSWindow.willCloseNotification] {
+            NotificationCenter.default.addObserver(
+                self,
+                selector: #selector(windowVisibilityMayHaveChanged(_:)),
+                name: name,
+                object: window
+            )
+        }
     }
 
     func reportCurrentVisibility() {
-        scheduleReport(visible: trackedWindow?.isVisible == true)
+        // Do not churn this task on every SwiftUI update. Read the current
+        // window only when delivering, so a burst cannot replay an old value.
+        guard reportTask == nil else { return }
+        reportTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.reportTask = nil
+            self.report(visible: self.trackedWindow?.isVisible == true)
+        }
     }
 
     func stopTracking(reportHidden: Bool) {
         visibilityObservation?.invalidate()
         visibilityObservation = nil
         if let trackedWindow {
-            NotificationCenter.default.removeObserver(
-                self,
-                name: NSWindow.willCloseNotification,
-                object: trackedWindow
-            )
+            NotificationCenter.default.removeObserver(self, name: nil, object: trackedWindow)
         }
         trackedWindow = nil
         if reportHidden {
-            scheduleReport(visible: false)
+            reportCurrentVisibility()
         }
     }
 
-    @objc private func windowDidOrderOffScreen(_ notification: Notification) {
-        scheduleReport(visible: false)
-    }
-
-    private func scheduleReport(visible: Bool) {
-        reportTask?.cancel()
-        reportTask = Task { @MainActor [weak self] in
-            await Task.yield()
-            guard !Task.isCancelled else { return }
-            self?.report(visible: visible)
-        }
+    @objc private func windowVisibilityMayHaveChanged(_ notification: Notification) {
+        reportCurrentVisibility()
     }
 
     private func report(visible: Bool) {

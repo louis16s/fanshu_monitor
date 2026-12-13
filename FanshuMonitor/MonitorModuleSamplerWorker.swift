@@ -20,6 +20,9 @@ actor MonitorModuleSamplerWorker {
         guard !Task.isCancelled else { return nil }
         return autoreleasepool {
             var module = sampler.sample(previous: previous, context: context)
+            // A sampler can retain its previous snapshot while warming up or
+            // when the hardware cannot supply a new one. Do not record it twice.
+            if module == previous { return module }
             if module.summary == "--" {
                 module.samples = []
             } else if let previous {

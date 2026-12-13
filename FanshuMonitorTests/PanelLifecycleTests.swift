@@ -28,6 +28,13 @@ struct SparklineRenderingTests {
     }
 }
 
+struct PanelTransitionSamplingTests {
+    @Test func keepsOnlyVisibleGPUWarmupAcrossPanelVisibilityChanges() {
+        #expect(MonitorSamplingPolicy.panelTransitionCarryover(visibleKinds: [.cpu, .gpu, .memory]) == [.gpu])
+        #expect(MonitorSamplingPolicy.panelTransitionCarryover(visibleKinds: [.cpu, .memory]).isEmpty)
+    }
+}
+
 @MainActor
 @Suite(.serialized)
 struct WindowResidentContentTests {

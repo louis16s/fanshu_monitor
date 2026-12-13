@@ -24,7 +24,7 @@
 
 番薯Monitor 是一个常驻菜单栏的 Mac 状态面板。它汇总 CPU、GPU、统一内存、电源、Codex 限额、鼠标和显示器状态；可根据鼠标所在屏幕分配 F1/F2 亮度键，并按时间策略直接锁定 macOS。
 
-当前版本：`0.3.4`
+当前版本：`0.3.5`
 
 ## 主要功能
 
@@ -46,7 +46,7 @@
 
 ## 截图
 
-下面是当前 `0.3.4` 官网与动态面板预览。可以直接访问 [官网](https://louis16s.github.io/fanshu_monitor/) 操作显示器、锁屏、鼠标和 Codex 演示。
+下面是当前 `0.3.5` 官网与动态面板预览。可以直接访问 [官网](https://louis16s.github.io/fanshu_monitor/) 操作显示器、锁屏、鼠标和 Codex 演示。
 
 <p align="center">
   <img src="docs/images/site-preview.png" width="900" alt="番薯Monitor 官网与动态面板预览">

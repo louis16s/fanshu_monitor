@@ -7,6 +7,19 @@ private final class LockAttemptProbe {
     var nativeRequests = 0
     var keyboardRequests = 0
     var isLocked = false
+    var state: SystemSessionState = .unlocked
+
+    func controller(native: @escaping @MainActor () -> Bool = { false }) -> LockScreenPolicyController {
+        LockScreenPolicyController(
+            idleSecondsProvider: { self.idleSeconds },
+            requestNativeLock: { self.nativeRequests += 1; return native() },
+            requestKeyboardLock: { self.keyboardRequests += 1; self.state = .locked; return true },
+            sessionState: { self.state }, powerSourceProvider: { .connected },
+            attemptTiming: .init(pollInterval: .zero, maximumPollCount: 2, keyboardFallbackPoll: 1, retryDelay: 10),
+            recoveryDelay: .zero, environment: environment,
+            systemObserver: LockScreenSystemObserver(observesSystemNotifications: false, powerObservationOverride: { _ in })
+        )
+    }
     var idleSeconds: TimeInterval = 0
     var screenSaverDisabled = false
     var fallbackIdleSeconds: Int?
@@ -113,7 +126,7 @@ struct LockScreenPolicyTests {
         let observer = LockScreenSystemObserver(observesSystemNotifications: false) { observing = $0 }
         let controller = LockScreenPolicyController(
             idleSecondsProvider: { 0 }, requestNativeLock: { false }, requestKeyboardLock: { false },
-            screenLockedProvider: { probe.isLocked }, powerSourceProvider: { .connected },
+            sessionState: { probe.isLocked ? .locked : .unlocked }, powerSourceProvider: { .connected },
             recoveryDelay: .milliseconds(1), environment: probe.environment, systemObserver: observer
         )
         controller.configure(settings: settings)
@@ -150,7 +163,7 @@ struct LockScreenPolicyTests {
             idleSecondsProvider: { probe.idleSeconds },
             requestNativeLock: { probe.nativeRequests += 1; now = end; return true },
             requestKeyboardLock: { probe.keyboardRequests += 1; return true },
-            screenLockedProvider: { false }, powerSourceProvider: { .connected },
+            sessionState: { .unlocked }, powerSourceProvider: { .connected },
             attemptTiming: testAttemptTiming, environment: probe.environment,
             systemObserver: observer, nowProvider: { now }
         )
@@ -178,7 +191,7 @@ struct LockScreenPolicyTests {
             idleSecondsProvider: { probe.idleSeconds },
             requestNativeLock: { probe.nativeRequests += 1; return true },
             requestKeyboardLock: { probe.keyboardRequests += 1; return true },
-            screenLockedProvider: { false }, powerSourceProvider: { probe.powerSourceState },
+            sessionState: { .unlocked }, powerSourceProvider: { probe.powerSourceState },
             environment: probe.environment,
             systemObserver: LockScreenSystemObserver(observesSystemNotifications: false, powerObservationOverride: { _ in })
         )
@@ -463,11 +476,202 @@ struct LockScreenPolicyTests {
         #expect(!baseline.isEmpty)
     }
 
-    @Test func sessionLockStateUsesTheSystemSessionFlag() {
-        #expect(SystemSessionState.screenIsLocked(in: ["CGSSessionScreenIsLocked": true]))
-        #expect(SystemSessionState.screenIsLocked(in: ["CGSSessionScreenIsLocked": NSNumber(value: 1)]))
-        #expect(!SystemSessionState.screenIsLocked(in: ["CGSSessionScreenIsLocked": false]))
-        #expect(!SystemSessionState.screenIsLocked(in: nil))
+    @Test func consoleEvidenceIsRequiredWhenLockFlagIsMissing() {
+        var session: [String: Any] = ["kCGSSessionOnConsoleKey": true, "kCGSessionLoginDoneKey": true,
+                                      "kCGSSessionUserIDKey": getuid()]
+        #expect(SystemSessionState.resolve(session, displayAwake: true) == .unlocked)
+        #expect(SystemSessionState.resolve(session, displayAwake: false) == .displayOff)
+        #expect(SystemSessionState.resolve(nil, displayAwake: true) == .unknown)
+        #expect(SystemSessionState.resolve([:], displayAwake: true) == .unknown)
+        session["CGSSessionScreenIsLocked"] = "invalid"
+        #expect(SystemSessionState.resolve(session, displayAwake: true) == .unknown)
+        session["CGSSessionScreenIsLocked"] = false
+        #expect(SystemSessionState.resolve(session, displayAwake: true) == .unlocked)
+        session["kCGSSessionOnConsoleKey"] = false
+        #expect(SystemSessionState.resolve(session, displayAwake: true) == .unknown)
+        session["CGSSessionScreenIsLocked"] = NSNumber(value: 1)
+        #expect(SystemSessionState.resolve(session, displayAwake: false) == .locked)
+    }
+
+    @Test func lockedBeforePreparationLeavesSystemUntouched() {
+        let probe = LockAttemptProbe()
+        probe.state = .locked
+        let settings = activeSettings(suite: #function)
+        let controller = probe.controller()
+        controller.configure(settings: settings)
+        #expect(controller.status == .locked)
+        #expect(settings.lockScreenBaseline == nil)
+        #expect(probe.fallbackIdleSeconds == nil)
+        #expect(probe.assertionAcquisitions == 0)
+    }
+
+    @Test(arguments: [true, false]) func automaticFallbackRechecksInputAndDisplay(native: Bool) async {
+        for input in [true, false] {
+            let probe = LockAttemptProbe()
+            let settings = activeSettings(suite: UUID().uuidString)
+            let controller = probe.controller {
+                if input { probe.idleSeconds = 0 } else { probe.state = .displayOff }
+                return native
+            }
+            controller.configure(settings: settings)
+            probe.idleSeconds = 120
+            controller.handleIdleDeadline()
+            await controller.lockAttemptTask?.value
+            #expect(probe.nativeRequests == 1)
+            #expect(probe.keyboardRequests == 0)
+            #expect(controller.status != .locking)
+            settings.setLockScreenPoliciesEnabled(false)
+        }
+    }
+
+    @Test func explicitLockIgnoresIdleButRequiresAnAwakeConsoleForFallback() async {
+        for state in [SystemSessionState.unknown, .displayOff, .locked, .unlocked] {
+            let probe = LockAttemptProbe()
+            let controller = probe.controller { probe.state = state; return false }
+            controller.lockNow()
+            await controller.lockAttemptTask?.value
+            #expect(probe.nativeRequests == 1)
+            #expect(probe.keyboardRequests == (state == .unlocked ? 1 : 0))
+            #expect(controller.status == (state == .locked || state == .unlocked ? .locked : .lockFailed))
+        }
+    }
+
+    @Test func shortcutChecksTheConsoleAfterNativeLock() async throws {
+        for state in [SystemSessionState.displayOff, .unknown, .locked, .unlocked] {
+            let probe = LockAttemptProbe()
+            let intent = LockScreenNowIntent(
+                requestNativeLock: { probe.nativeRequests += 1; probe.state = state; return false },
+                requestKeyboardLock: { probe.keyboardRequests += 1; probe.state = .locked; return true },
+                sessionState: { probe.state }
+            )
+            _ = try await intent.perform()
+            #expect(probe.nativeRequests == 1)
+            #expect(probe.keyboardRequests == (state == .unlocked ? 1 : 0))
+        }
+    }
+
+    @Test func queuedMaintenanceCannotCrossSleepOrReactivation() throws {
+        let probe = LockAttemptProbe()
+        let settings = activeSettings(suite: #function)
+        let controller = probe.controller()
+        controller.configure(settings: settings)
+        let old = try #require(controller.environmentMaintenanceTimer)
+        let releases = probe.assertionReleases
+        controller.handleScreensDidSleep()
+        #expect(probe.assertionReleases > releases)
+        controller.handleMaintenance(old)
+        controller.reevaluate()
+        #expect(probe.assertionAcquisitions == 1)
+        controller.handleScreensDidWake()
+        let count = probe.assertionAcquisitions
+        controller.handleMaintenance(old)
+        #expect(probe.assertionAcquisitions == count)
+        controller.handleSystemWillSleep()
+        controller.handleScreensDidWake()
+        #expect(probe.assertionAcquisitions == count)
+    }
+
+    @Test func maintenanceDoesNotApplyPendingEditsOrReassertWhileLocked() throws {
+        let probe = LockAttemptProbe()
+        let settings = activeSettings(suite: #function)
+        let controller = probe.controller()
+        controller.configure(settings: settings)
+        let old = try #require(controller.environmentMaintenanceTimer)
+        settings.updateLockScreenPolicy(id: settings.lockScreenPolicies[0].id) { $0.idleMinutes = 3 }
+        controller.handleMaintenance(old)
+        #expect(probe.assertionAcquisitions == 1)
+        #expect(probe.fallbackIdleSeconds == 120)
+        controller.reevaluate()
+        controller.handleMaintenance(old)
+        #expect(probe.assertionAcquisitions == 2)
+        #expect(probe.fallbackIdleSeconds == 240)
+        let current = try #require(controller.environmentMaintenanceTimer)
+        probe.state = .locked
+        probe.screenSaverDisabled = false
+        controller.handleMaintenance(current)
+        #expect(!probe.screenSaverDisabled)
+        #expect(probe.assertionAcquisitions == 2)
+        #expect(controller.status == .locked)
+    }
+
+    @Test func systemWakeAloneCannotResumeSleepingDisplay() async {
+        let probe = LockAttemptProbe()
+        let settings = activeSettings(suite: #function)
+        let controller = probe.controller()
+        controller.configure(settings: settings)
+        controller.handleScreensDidSleep()
+        controller.handleSystemWillSleep()
+        controller.handleSystemDidWake()
+        await controller.recoveryTask?.value
+        controller.reconcileSessionState()
+        #expect(probe.assertionAcquisitions == 1)
+        probe.state = .unknown
+        controller.handleScreensDidWake()
+        #expect(probe.assertionAcquisitions == 1)
+        probe.state = .unlocked
+        controller.reconcileSessionState()
+        #expect(probe.assertionAcquisitions == 2)
+    }
+
+    @Test func unchangedIdlePolicyCanStillUseKeyboardFallback() async {
+        let probe = LockAttemptProbe()
+        let settings = activeSettings(suite: #function)
+        let controller = probe.controller { true }
+        controller.configure(settings: settings)
+        probe.idleSeconds = 120
+        controller.handleIdleDeadline()
+        await controller.lockAttemptTask?.value
+        #expect(probe.keyboardRequests == 1)
+        #expect(controller.status == .locked)
+    }
+
+    @Test func togglingPoliciesDoesNotWakeTheDisplay() {
+        let probe = LockAttemptProbe()
+        let settings = activeSettings(suite: #function)
+        let controller = probe.controller()
+        controller.configure(settings: settings)
+        controller.handleScreensDidSleep()
+        settings.setLockScreenPoliciesEnabled(false)
+        settings.setLockScreenPoliciesEnabled(true)
+        controller.reevaluate()
+        #expect(probe.assertionAcquisitions == 1)
+        #expect(probe.fallbackIdleSeconds == nil)
+        controller.handleScreensDidWake()
+        #expect(probe.assertionAcquisitions == 2)
+    }
+
+    @Test func queuedRestoreCannotOverwriteReenabledPolicy() throws {
+        let probe = LockAttemptProbe()
+        let settings = activeSettings(suite: #function)
+        let controller = probe.controller()
+        controller.configure(settings: settings)
+        probe.restoreSucceeds = false
+        settings.setLockScreenPoliciesEnabled(false)
+        let old = try #require(controller.baselineRestoreRetryTimer)
+        probe.restoreSucceeds = true
+        settings.setLockScreenPoliciesEnabled(true)
+        controller.handleRestoreRetry(old)
+        controller.reevaluate()
+        controller.handleRestoreRetry(old)
+        #expect(probe.restoreRequests == 1)
+        #expect(settings.lockScreenBaseline == probe.baseline)
+        #expect(probe.fallbackIdleSeconds == 120)
+    }
+
+    @Test func supersededWakeRecoveryCannotRestartNewPolicy() async {
+        let probe = LockAttemptProbe()
+        let settings = activeSettings(suite: #function)
+        let controller = probe.controller()
+        controller.configure(settings: settings)
+        controller.handleSystemWillSleep()
+        controller.handleSystemDidWake()
+        let recovery = controller.recoveryTask
+        let replacement = activeSettings(suite: UUID().uuidString)
+        controller.configure(settings: replacement)
+        let count = probe.assertionAcquisitions
+        await recovery?.value
+        #expect(controller.activePolicy == replacement.lockScreenPolicies.first)
+        #expect(probe.assertionAcquisitions == count)
     }
 
     @Test @MainActor func alreadyLockedSessionDoesNotSendAnotherRequest() async {
@@ -476,7 +680,7 @@ struct LockScreenPolicyTests {
             timing: testAttemptTiming,
             requestNativeLock: { probe.nativeRequests += 1; return false },
             requestKeyboardLock: { probe.keyboardRequests += 1; return false },
-            isScreenLocked: { true }
+            sessionState: { .locked }
         )
         #expect(result == .locked)
         #expect(probe.nativeRequests == 0)
@@ -496,7 +700,7 @@ struct LockScreenPolicyTests {
                 probe.keyboardRequests += 1
                 return true
             },
-            isScreenLocked: { probe.isLocked }
+            sessionState: { probe.isLocked ? .locked : .unlocked }
         )
 
         #expect(result == .locked)
@@ -516,7 +720,7 @@ struct LockScreenPolicyTests {
                 probe.keyboardRequests += 1
                 return true
             },
-            screenLockedProvider: { probe.isLocked },
+            sessionState: { probe.isLocked ? .locked : .unlocked },
             attemptTiming: testAttemptTiming,
             environment: probe.environment
         )
@@ -542,7 +746,7 @@ struct LockScreenPolicyTests {
                 probe.isLocked = true
                 return true
             },
-            isScreenLocked: { probe.isLocked }
+            sessionState: { probe.isLocked ? .locked : .unlocked }
         )
 
         #expect(result == .locked)
@@ -562,7 +766,7 @@ struct LockScreenPolicyTests {
                 probe.keyboardRequests += 1
                 return false
             },
-            isScreenLocked: { probe.isLocked }
+            sessionState: { probe.isLocked ? .locked : .unlocked }
         )
 
         #expect(result == .failed)
@@ -578,7 +782,7 @@ struct LockScreenPolicyTests {
                 timing: .standard,
                 requestNativeLock: { probe.nativeRequests += 1; return false },
                 requestKeyboardLock: { probe.keyboardRequests += 1; return true },
-                isScreenLocked: { false }
+                sessionState: { .unlocked }
             )
         }
         #expect(await task.value == .cancelled)
@@ -607,7 +811,7 @@ struct LockScreenPolicyTests {
                     probe.keyboardRequests += 1
                     return true
                 },
-                isScreenLocked: { probe.isLocked }
+                sessionState: { probe.isLocked ? .locked : .unlocked }
             )
         }
 
@@ -635,7 +839,7 @@ struct LockScreenPolicyTests {
                 probe.keyboardRequests += 1
                 return true
             },
-            screenLockedProvider: { probe.isLocked },
+            sessionState: { probe.isLocked ? .locked : .unlocked },
             attemptTiming: LockScreenAttemptTiming(
                 pollInterval: .milliseconds(20),
                 maximumPollCount: 20,
@@ -666,7 +870,7 @@ struct LockScreenPolicyTests {
                 return true
             },
             requestKeyboardLock: { false },
-            screenLockedProvider: { probe.isLocked },
+            sessionState: { probe.isLocked ? .locked : .unlocked },
             attemptTiming: testAttemptTiming,
             recoveryDelay: .milliseconds(30),
             environment: probe.environment
@@ -704,7 +908,7 @@ struct LockScreenPolicyTests {
                 return true
             },
             requestKeyboardLock: { false },
-            screenLockedProvider: { probe.isLocked },
+            sessionState: { probe.isLocked ? .locked : .unlocked },
             attemptTiming: testAttemptTiming,
             environment: probe.environment
         )
@@ -738,7 +942,7 @@ struct LockScreenPolicyTests {
                 return true
             },
             requestKeyboardLock: { false },
-            screenLockedProvider: { probe.isLocked },
+            sessionState: { probe.isLocked ? .locked : .unlocked },
             attemptTiming: testAttemptTiming,
             environment: probe.environment
         )
@@ -764,7 +968,7 @@ struct LockScreenPolicyTests {
             idleSecondsProvider: { 0 },
             requestNativeLock: { false },
             requestKeyboardLock: { false },
-            screenLockedProvider: { false },
+            sessionState: { .unlocked },
             environment: probe.environment
         )
 
@@ -788,7 +992,7 @@ struct LockScreenPolicyTests {
             idleSecondsProvider: { 0 },
             requestNativeLock: { false },
             requestKeyboardLock: { false },
-            screenLockedProvider: { false },
+            sessionState: { .unlocked },
             environment: probe.environment
         )
 
@@ -827,7 +1031,7 @@ struct LockScreenPolicyTests {
             idleSecondsProvider: { 0 },
             requestNativeLock: { false },
             requestKeyboardLock: { false },
-            screenLockedProvider: { false },
+            sessionState: { .unlocked },
             powerSourceProvider: { probe.powerSourceState },
             environment: probe.environment
         )
@@ -851,7 +1055,7 @@ struct LockScreenPolicyTests {
             idleSecondsProvider: { 0 },
             requestNativeLock: { false },
             requestKeyboardLock: { false },
-            screenLockedProvider: { false },
+            sessionState: { .unlocked },
             powerSourceProvider: { probe.powerSourceState },
             environment: probe.environment
         )
@@ -872,7 +1076,7 @@ struct LockScreenPolicyTests {
                 return true
             },
             requestKeyboardLock: { false },
-            screenLockedProvider: { false },
+            sessionState: { .unlocked },
             powerSourceProvider: { probe.powerSourceState },
             recoveryDelay: .milliseconds(30),
             environment: probe.environment
@@ -912,7 +1116,7 @@ struct LockScreenPolicyTests {
             idleSecondsProvider: { 0 },
             requestNativeLock: { false },
             requestKeyboardLock: { false },
-            screenLockedProvider: { false },
+            sessionState: { .unlocked },
             powerSourceProvider: { probe.powerSourceState },
             environment: probe.environment
         )
@@ -947,7 +1151,7 @@ struct LockScreenPolicyTests {
             idleSecondsProvider: { 0 },
             requestNativeLock: { false },
             requestKeyboardLock: { false },
-            screenLockedProvider: { false },
+            sessionState: { .unlocked },
             baselineRestoreRetryInterval: 0.02,
             environment: probe.environment
         )
@@ -978,7 +1182,7 @@ struct LockScreenPolicyTests {
             idleSecondsProvider: { 0 },
             requestNativeLock: { false },
             requestKeyboardLock: { false },
-            screenLockedProvider: { probe.isLocked },
+            sessionState: { probe.isLocked ? .locked : .unlocked },
             environment: probe.environment
         )
 
@@ -1031,7 +1235,7 @@ struct LockScreenPolicyTests {
                 probe.keyboardRequests += 1
                 return true
             },
-            screenLockedProvider: { false },
+            sessionState: { .unlocked },
             powerSourceProvider: { probe.powerSourceState },
             attemptTiming: LockScreenAttemptTiming(
                 pollInterval: .milliseconds(10),
@@ -1244,7 +1448,7 @@ struct LockScreenPolicyTests {
             idleSecondsProvider: { probe.idleSeconds },
             requestNativeLock: { false },
             requestKeyboardLock: { false },
-            screenLockedProvider: { false },
+            sessionState: { .unlocked },
             powerSourceProvider: { .connected },
             environment: probe.environment
         )

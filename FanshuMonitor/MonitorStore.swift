@@ -28,6 +28,7 @@ final class MonitorStore: ObservableObject {
     private var displayedComputeLoad = 0.0
     private let refreshSchedule = MonitorRefreshSchedule()
     private var timerCancellable: AnyCancellable?
+    private var foregroundCPUTimerCancellable: AnyCancellable?
     private var animationTimerCancellable: AnyCancellable?
     private let samplingCoordinator = SamplingCoordinator()
     private var samplingTasks: [MonitorKind: Task<Void, Never>] = [:]
@@ -40,7 +41,6 @@ final class MonitorStore: ObservableObject {
     private var codexTaskProgressTimerCancellable: AnyCancellable?
     private var codexTaskProgressGeneration = 0
     private let codexTaskProgressLoader: @Sendable () async -> [CodexTaskProgress]
-    private var samplingGeneration = 0
     private var cancellables: Set<AnyCancellable> = []
     private var menuBarTargetComputeLoad = 0.0
     private var lastMenuBarIconKey = ""
@@ -265,6 +265,7 @@ final class MonitorStore: ObservableObject {
         codexTaskProgressTask?.cancel()
         codexTaskProgressTimerCancellable?.cancel()
         timerCancellable?.cancel()
+        foregroundCPUTimerCancellable?.cancel()
         animationTimerCancellable?.cancel()
         terminationSignalSource?.cancel()
         cancellables.removeAll()
@@ -357,10 +358,15 @@ final class MonitorStore: ObservableObject {
     }
 
     private func advance() {
+        var eligible = activeSamplingKinds.subtracting(samplingTasks.keys)
+        if foregroundCPUTimerCancellable != nil {
+            eligible.remove(.cpu)
+        }
         let kinds = refreshSchedule.dueKinds(
             at: Date(),
-            visibleKinds: activeSamplingKinds,
-            panelVisible: isPanelVisible
+            visibleKinds: eligible,
+            panelVisible: isPanelVisible,
+            isTimerTick: true
         )
         guard !kinds.isEmpty else {
             return
@@ -380,9 +386,9 @@ final class MonitorStore: ObservableObject {
         let panelVisible = isPanelVisible
         let coordinator = samplingCoordinator
         let previousModules = allModules
-        let requestGeneration = samplingGeneration
 
         for kind in requestedKinds where samplingTasks[kind] == nil {
+            refreshSchedule.markRefreshed([kind], at: Date())
             let previous = previousModules.first { $0.kind == kind }
             let metricIDs = enabledMetrics[kind] ?? []
             samplingTasks[kind] = Task { [weak self] in
@@ -395,12 +401,16 @@ final class MonitorStore: ObservableObject {
                 guard let self else { return }
 
                 // A retired request must not clear its replacement's slot.
-                guard !Task.isCancelled, requestGeneration == self.samplingGeneration else { return }
+                guard !Task.isCancelled else { return }
                 self.samplingTasks[kind] = nil
                 guard self.activeSamplingKinds.contains(kind) else { return }
                 if let module {
                     self.mergeSampledModule(module)
-                    self.refreshSchedule.markRefreshed([kind], at: Date())
+                    if kind == .gpu, module.summary == "--" {
+                        // Cold / temporarily absent driver data: retry on the
+                        // next existing timer tick, without adding a timer.
+                        self.refreshSchedule.markFailed([kind])
+                    }
                 } else {
                     self.refreshSchedule.markFailed([kind])
                 }
@@ -415,7 +425,7 @@ final class MonitorStore: ObservableObject {
         allModules = mergedModules
         modules = visibleModules(from: allModules)
         if abs(previousLoad - combinedComputeLoad) >= 0.01 {
-            refreshMenuBarLoad()
+            refreshMenuBarLoad(forceIcon: false)
         }
     }
 
@@ -484,10 +494,10 @@ final class MonitorStore: ObservableObject {
         menuBarTargetComputeLoad = currentLoad
     }
 
-    private func refreshMenuBarLoad() {
+    private func refreshMenuBarLoad(forceIcon: Bool = true) {
         updateMenuBarTargetComputeLoadIfNeeded(force: true)
         displayedComputeLoad = menuBarTargetComputeLoad
-        updateMenuBarIcon(force: true)
+        updateMenuBarIcon(force: forceIcon)
     }
 
     private func updateMenuBarIcon(force: Bool = false) {
@@ -522,7 +532,7 @@ final class MonitorStore: ObservableObject {
     private func panelDidAppear() {
         guard !isPanelVisible else { return }
         isPanelVisible = true
-        cancelSamplingTask()
+        cancelSamplingTask(keeping: MonitorSamplingPolicy.panelTransitionCarryover(visibleKinds: settings.visibleKinds))
         configureDisplayControlServices()
         syncSamplerResidency()
         configureSamplingTimer()
@@ -539,7 +549,7 @@ final class MonitorStore: ObservableObject {
     private func panelDidDisappear() {
         guard isPanelVisible else { return }
         isPanelVisible = false
-        cancelSamplingTask()
+        cancelSamplingTask(keeping: MonitorSamplingPolicy.panelTransitionCarryover(visibleKinds: settings.visibleKinds))
         configureDisplayControlServices()
         syncSamplerResidency()
         configureSamplingTimer()
@@ -584,11 +594,15 @@ final class MonitorStore: ObservableObject {
         return changedKinds
     }
 
-    private func cancelSamplingTask() {
-        refreshSchedule.reset(samplingTasks.keys)
-        samplingTasks.values.forEach { $0.cancel() }
-        samplingTasks.removeAll()
-        samplingGeneration &+= 1
+    private func cancelSamplingTask(keeping retainedKinds: Set<MonitorKind> = []) {
+        let retiredKinds = Set(samplingTasks.keys).subtracting(retainedKinds)
+        refreshSchedule.reset(retiredKinds)
+        for kind in retiredKinds {
+            // Cancellation is scoped to the retired task. A retained GPU task
+            // can publish across the visibility transition; a cancelled task
+            // cannot clear the slot of its replacement.
+            samplingTasks.removeValue(forKey: kind)?.cancel()
+        }
     }
 
     private func refreshCodexUsage(force: Bool) {
@@ -732,8 +746,22 @@ final class MonitorStore: ObservableObject {
     private func configureSamplingTimer() {
         timerCancellable?.cancel()
         timerCancellable = nil
+        foregroundCPUTimerCancellable?.cancel()
+        foregroundCPUTimerCancellable = nil
         guard !activeSamplingKinds.isEmpty else {
             return
+        }
+        if let interval = MonitorRefreshSchedule.dedicatedCPUInterval(
+            panelVisible: isPanelVisible, visibleKinds: settings.visibleKinds
+        ) {
+            foregroundCPUTimerCancellable = Timer.publish(
+                every: interval, tolerance: 0.035, on: .main, in: .common
+            )
+            .autoconnect()
+            .sink { [weak self] _ in
+                guard let self, self.isPanelVisible, self.settings.isVisible(.cpu) else { return }
+                self.advance(kinds: [MonitorKind.cpu])
+            }
         }
         let interval = refreshSchedule.timerInterval(panelVisible: isPanelVisible)
         timerCancellable = Timer.publish(

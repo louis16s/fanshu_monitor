@@ -20,17 +20,28 @@ enum SystemIdleTime {
     }
 }
 
-enum SystemSessionState {
-    private static let screenLockedKey = "CGSSessionScreenIsLocked"
+enum SystemSessionState: Equatable, Sendable {
+    case locked, unlocked, displayOff, unknown
 
-    static func isScreenLocked() -> Bool {
-        screenIsLocked(in: CGSessionCopyCurrentDictionary() as? [String: Any])
+    static func current() -> Self {
+        let display = CGMainDisplayID()
+        let awake = display != kCGNullDirectDisplay && CGDisplayIsActive(display) != 0
+            && CGDisplayIsAsleep(display) == 0
+        return resolve(CGSessionCopyCurrentDictionary() as? [String: Any], displayAwake: awake)
     }
 
-    static func screenIsLocked(in dictionary: [String: Any]?) -> Bool {
-        guard let value = dictionary?[screenLockedKey] else { return false }
-        if let number = value as? NSNumber { return number.boolValue }
-        return value as? Bool ?? false
+    static func resolve(_ session: [String: Any]?, displayAwake: Bool) -> Self {
+        guard let session else { return .unknown }
+        if let value = session["CGSSessionScreenIsLocked"] {
+            guard let locked = value as? Bool else { return .unknown }
+            if locked { return .locked }
+        }
+        // WindowServer can omit the lock flag on an unlocked console. Require
+        // positive login, console and ownership evidence even for explicit false.
+        guard session[kCGSessionLoginDoneKey as String] as? Bool == true,
+              session[kCGSessionOnConsoleKey as String] as? Bool == true,
+              session[kCGSessionUserIDKey as String] as? uid_t == getuid() else { return .unknown }
+        return displayAwake ? .unlocked : .displayOff
     }
 }
 

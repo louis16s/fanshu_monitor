@@ -173,6 +173,29 @@ struct FanshuMonitorTests {
         #expect(schedule.timerInterval(panelVisible: false) == 5.0)
     }
 
+    @Test func foregroundCPUUsesAnIndependentTimerOnlyWhileVisible() {
+        #expect(MonitorRefreshSchedule.dedicatedCPUInterval(panelVisible: true, visibleKinds: [.cpu, .gpu]) == 0.35)
+        #expect(MonitorRefreshSchedule.dedicatedCPUInterval(panelVisible: false, visibleKinds: [.cpu]) == nil)
+        #expect(MonitorRefreshSchedule.dedicatedCPUInterval(panelVisible: true, visibleKinds: [.gpu]) == nil)
+        #expect(MonitorRefreshSchedule().timerInterval(panelVisible: true) == 0.8)
+    }
+
+    @Test func panelTimerDoesNotSkipAfterDelayedDelivery() {
+        let schedule = MonitorRefreshSchedule()
+        let start = Date(timeIntervalSinceReferenceDate: 1_000)
+        let fast: Set<MonitorKind> = [.cpu, .gpu, .memory, .battery]
+        let visible = fast.union([.codex])
+        schedule.markRefreshed(visible, at: start)
+        for elapsed in [0.88, 1.6, 2.41, 3.2] {
+            #expect(Set(schedule.dueKinds(
+                at: start.addingTimeInterval(elapsed), visibleKinds: visible, isTimerTick: true
+            )) == fast)
+        }
+        #expect(schedule.dueKinds(
+            at: start.addingTimeInterval(4), visibleKinds: visible, panelVisible: false, isTimerTick: true
+        ).isEmpty)
+    }
+
     @Test func visiblePanelUsesFastModuleSpecificRefreshIntervals() {
         let schedule = MonitorRefreshSchedule()
         let start = Date(timeIntervalSinceReferenceDate: 1_000)
@@ -198,6 +221,20 @@ struct FanshuMonitorTests {
             visibleKinds: kinds,
             panelVisible: true
         )) == kinds)
+    }
+
+    @Test func visibleGPUKeepsFifteenSecondBackgroundCadence() {
+        let schedule = MonitorRefreshSchedule()
+        let start = Date(timeIntervalSinceReferenceDate: 1_000)
+        #expect(schedule.dueKinds(at: start, visibleKinds: [.gpu], panelVisible: false) == [.gpu])
+        for second in [5.0, 10.0] {
+            #expect(schedule.dueKinds(
+                at: start.addingTimeInterval(second), visibleKinds: [.gpu], panelVisible: false
+            ).isEmpty)
+        }
+        #expect(schedule.dueKinds(
+            at: start.addingTimeInterval(15), visibleKinds: [.gpu], panelVisible: false
+        ) == [.gpu])
     }
 
     @Test func resettingSelectedKindsDoesNotDisturbOtherRefreshReservations() {
@@ -786,7 +823,7 @@ struct FanshuMonitorTests {
         ) == nil)
     }
 
-    @Test func hiddenPanelOnlyKeepsMenuBarRingDependenciesActive() {
+    @Test func hiddenPanelKeepsRingDependenciesAndWarmsVisibleGPU() {
         let visibleKinds: Set<MonitorKind> = [
             .cpu, .gpu, .memory, .battery, .codex
         ]
@@ -799,7 +836,10 @@ struct FanshuMonitorTests {
             visibleKinds: visibleKinds,
             panelVisible: false,
             ringSource: .codexWeekly
-        ) == [.codex])
+        ) == [.codex, .gpu])
+        #expect(MonitorSamplingPolicy.activeKinds(
+            visibleKinds: [.cpu, .memory], panelVisible: false, ringSource: .codexWeekly
+        ).isEmpty)
         #expect(MonitorSamplingPolicy.activeKinds(
             visibleKinds: visibleKinds,
             panelVisible: true,
