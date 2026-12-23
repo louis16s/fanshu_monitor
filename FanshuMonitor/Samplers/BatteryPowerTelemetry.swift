@@ -19,6 +19,10 @@ nonisolated enum BatteryPowerConnectionState: String, Equatable, Sendable {
         return .unknown
     }
 
+    func canReuseFlow(from previousStatus: String?) -> Bool {
+        self != .unknown && previousStatus == rawValue
+    }
+
     static func isConnected(status: String?) -> Bool {
         status == charging.rawValue || status == connected.rawValue
     }

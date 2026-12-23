@@ -630,9 +630,6 @@ nonisolated enum CodexQuotaCache {
     }
 
     static func save(_ report: CodexQuotaReport, defaults: UserDefaults = .standard) {
-        guard let data = try? JSONEncoder().encode(report) else {
-            return
-        }
         if let cachedData = defaults.data(forKey: key),
            let cachedReport = try? JSONDecoder().decode(CodexQuotaReport.self, from: cachedData),
            cachedReport.planType == report.planType,
@@ -642,6 +639,7 @@ nonisolated enum CodexQuotaCache {
             == report.fetchedAt.map(Self.minuteBucket) {
             return
         }
+        guard let data = try? JSONEncoder().encode(report) else { return }
         defaults.set(data, forKey: key)
     }
 

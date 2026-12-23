@@ -53,30 +53,30 @@ actor CodexTaskProgressReader {
         var isDroppingPartialLine = false
 
         mutating func consume(_ data: Data, processLine: (Data.SubSequence) -> Void) {
-            var appendedData = data
-            if isDroppingPartialLine {
-                guard let newline = appendedData.firstIndex(of: 0x0A) else { return }
-                appendedData = Data(appendedData[appendedData.index(after: newline)...])
-                isDroppingPartialLine = false
-            }
-
-            var bufferedData = remainder
-            bufferedData.append(appendedData)
-            var lineStart = bufferedData.startIndex
-            while let lineEnd = bufferedData[lineStart...].firstIndex(of: 0x0A) {
-                let line = bufferedData[lineStart..<lineEnd]
-                if !line.isEmpty, line.count <= CodexTaskProgressReader.maximumRecordBytes {
-                    autoreleasepool { processLine(line) }
+            let limit = CodexTaskProgressReader.maximumRecordBytes
+            var start = data.startIndex
+            while let end = data[start...].firstIndex(of: 0x0A) {
+                let fragment = data[start..<end]
+                if !isDroppingPartialLine, remainder.count + fragment.count <= limit {
+                    if remainder.isEmpty {
+                        if !fragment.isEmpty { autoreleasepool { processLine(fragment) } }
+                    } else {
+                        remainder.append(fragment)
+                        autoreleasepool { processLine(remainder) }
+                    }
                 }
-                lineStart = bufferedData.index(after: lineEnd)
+                if !remainder.isEmpty { remainder = Data() }
+                isDroppingPartialLine = false
+                start = data.index(after: end)
             }
-            if bufferedData.count - lineStart > CodexTaskProgressReader.maximumRecordBytes {
-                // Large image/tool payloads are irrelevant to task status. Resume
-                // at the next record instead of retaining an unbounded partial line.
+            // Only an incomplete record needs to outlive this read.
+            guard !isDroppingPartialLine, start < data.endIndex else { return }
+            let tail = data[start...]
+            if remainder.count + tail.count > limit {
                 remainder = Data()
                 isDroppingPartialLine = true
             } else {
-                remainder = Data(bufferedData[lineStart...])
+                remainder.append(tail)
             }
         }
     }
@@ -284,7 +284,8 @@ actor CodexTaskProgressReader {
             try handle.seek(toOffset: readOffset)
             let readLimit = readOffset + min(Self.maximumRolloutReadBytes, fileSize - readOffset)
             _ = try readChunks(handle: handle, fileSize: readLimit) { data, offset in
-                var lines = state.lines
+                var lines = JSONLineBuffer()
+                swap(&lines, &state.lines)
                 lines.consume(data) { line in
                     process(line: line, state: &state, now: now)
                 }
@@ -328,7 +329,7 @@ actor CodexTaskProgressReader {
     }
 
     private func process(line: Data.SubSequence, state: inout RolloutState, now: Date) {
-        guard let root = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
+        guard let root = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
               let payload = root["payload"] as? [String: Any],
               let payloadType = payload["type"] as? String
         else {
@@ -502,7 +503,8 @@ actor CodexTaskProgressReader {
             defer { try? handle.close() }
             try handle.seek(toOffset: sessionIndexOffset)
             let completed = try readChunks(handle: handle, fileSize: fileSize) { data, offset in
-                var lines = sessionIndexLines
+                var lines = JSONLineBuffer()
+                swap(&lines, &sessionIndexLines)
                 lines.consume(data) { parseSessionIndexLine($0) }
                 sessionIndexLines = lines
                 sessionIndexOffset = offset
@@ -565,7 +567,7 @@ actor CodexTaskProgressReader {
 
     private func parseSessionIndexLine(_ line: Data.SubSequence, matching ids: Set<String>? = nil) {
         guard !line.isEmpty,
-              let record = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
+              let record = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
               let id = record["id"] as? String,
               ids?.contains(id) ?? true,
               let title = record["thread_name"] as? String,

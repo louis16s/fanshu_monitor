@@ -170,11 +170,7 @@ build_release() {
   mv "$staged_zip" "$ZIP_PATH"
   NEW_ZIP_INSTALLED=1
 
-  find "$OUTPUTS_DIR" -mindepth 1 -maxdepth 1 \
-    \( \( -name "$APP_NAME*.app" ! -name "$APP_NAME.app" \) \
-       -o \( -name "$APP_NAME*.zip" ! -name "$APP_NAME.zip" \) \
-       -o -name backups \) \
-    -exec rm -rf -- {} +
+  # Keep historical builds and backups outside the staging lifecycle.
   touch "$APP_BUNDLE"
 }
 

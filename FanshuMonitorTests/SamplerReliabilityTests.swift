@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import os
 import Testing
 @testable import FanshuMonitor
 
@@ -56,18 +57,22 @@ struct SamplerReliabilityTests {
     }
 
     @Test func cpuLoadCanUseCacheWhileTemperatureReadIsBlocked() async throws {
-        let entered = DispatchSemaphore(value: 0)
+        let reads = OSAllocatedUnfairLock(initialState: 0)
         let release = DispatchSemaphore(value: 0)
         let temp = CPUBackgroundTemperature(read: {
-            entered.signal()
+            reads.withLock { $0 += 1 }
             _ = release.wait(timeout: .now() + 3)
             return 54
         })
         defer { release.signal() }
         #expect(temp.cachedTemperature(refresh: false) == nil)
-        #expect(entered.wait(timeout: .now() + .milliseconds(10)) == .timedOut)
+        #expect(reads.withLock { $0 } == 0)
         #expect(temp.cachedTemperature(refresh: true) == nil)
-        #expect(entered.wait(timeout: .now() + .seconds(1)) == .success)
+        for _ in 0..<200 {
+            if reads.withLock({ $0 }) > 0 { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(reads.withLock { $0 } == 1)
         let clock = ContinuousClock()
         let start = clock.now
         #expect(temp.cachedTemperature(refresh: true) == nil)
@@ -78,7 +83,7 @@ struct SamplerReliabilityTests {
             try await Task.sleep(for: .milliseconds(5))
         }
         #expect(temp.cachedTemperature(refresh: false) == 54)
-        #expect(entered.wait(timeout: .now() + .milliseconds(10)) == .timedOut)
+        #expect(reads.withLock { $0 } == 1)
     }
 
     @Test func foregroundCPUDoesNotUseAnOldBackgroundBaseline() {

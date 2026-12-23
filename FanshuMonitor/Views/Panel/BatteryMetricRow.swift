@@ -8,6 +8,18 @@ nonisolated enum BatteryBreathingAnimationPolicy {
     }
 }
 
+enum BatteryLevelTint {
+    static func color(for percentage: Double) -> Color {
+        guard percentage.isFinite, (0...100).contains(percentage) else { return .secondary }
+        switch percentage.rounded() {
+        case ...10: return .red
+        case ...25: return .orange
+        case ...50: return .teal
+        default: return .green
+        }
+    }
+}
+
 struct BatteryGlassRow: View {
     let module: MonitorModule
     let theme: MonitorPanelTheme
@@ -18,7 +30,7 @@ struct BatteryGlassRow: View {
     @State private var batteryBreathIsDimmed = false
 
     private var tint: Color {
-        theme.moduleTint(for: module.kind)
+        hasBattery ? BatteryLevelTint.color(for: module.value) : theme.moduleTint(for: module.kind)
     }
 
     var body: some View {
@@ -53,6 +65,7 @@ struct BatteryGlassRow: View {
                     if !powerFlowMetrics.isEmpty {
                         BatteryPowerFlowRow(
                             metrics: module.metrics,
+                            batteryTint: tint,
                             isConnectedToPower: isConnectedToPower,
                             isActive: isPanelVisible && isExpanded,
                             theme: theme

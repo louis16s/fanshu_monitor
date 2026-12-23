@@ -69,13 +69,17 @@ nonisolated final class BatterySampler: MonitorSampler {
             batteryPowerValue: kIOPSBatteryPowerValue
         )
         let connected = connectionState != .battery && connectionState != .unknown
+        let previousStatus = previous?.metrics.first { $0.name == "status" }?.value
+        let sameState = connectionState.canReuseFlow(from: previousStatus)
+        if previousStatus != connectionState.rawValue { cachedSmartBatteryInfo = nil }
+        let previousFlow = sameState ? previous : nil
 
         let shouldCollectTelemetry = BatterySamplingPolicy.shouldCollectTelemetry(context: context)
         let shouldCollectSmartDetails = BatterySamplingPolicy.shouldCollectSmartDetails(context: context)
         let smart = shouldCollectSmartDetails ? smartBatteryInfo(at: Date()) : nil
         let powerFlow = shouldCollectTelemetry ? powerTelemetry() : nil
-        let adapterWatts = smart?.adapterWatts
-            ?? (context.includes("adapter") && shouldCollectTelemetry ? externalAdapterWatts() : nil)
+        let adapterWatts = connected ? (smart?.adapterWatts
+            ?? (context.includes("adapter") && shouldCollectTelemetry ? externalAdapterWatts() : nil)) : nil
         let chargingPower = connected
             ? (isCharging ? powerFlow?.chargingWatts ?? smart?.chargingPowerWatts : 0)
             : nil
@@ -95,7 +99,7 @@ nonisolated final class BatterySampler: MonitorSampler {
                     ? telemetryValue(
                         "adapter",
                         freshValue: Self.adapterMetricValue(isConnected: true, watts: adapterWatts),
-                        previous: previous,
+                        previous: previousFlow,
                         shouldCollect: shouldCollectTelemetry
                     )
                     : Self.adapterMetricValue(isConnected: false, watts: nil)),
@@ -105,7 +109,7 @@ nonisolated final class BatterySampler: MonitorSampler {
                         ? telemetryValue(
                             "charging-power",
                             freshValue: wattStringAllowZero(chargingPower),
-                            previous: previous,
+                            previous: previousFlow,
                             shouldCollect: shouldCollectTelemetry
                         )
                         : "--"
@@ -118,8 +122,8 @@ nonisolated final class BatterySampler: MonitorSampler {
                 )),
                 MonitorMetric(name: "adapter-input", value: telemetryValue(
                     "adapter-input",
-                    freshValue: wattStringAllowZero(powerFlow?.adapterInputWatts),
-                    previous: previous,
+                    freshValue: connected ? wattStringAllowZero(powerFlow?.adapterInputWatts) : "--",
+                    previous: previousFlow,
                     shouldCollect: shouldCollectTelemetry
                 )),
                 MonitorMetric(name: "system-load", value: telemetryValue(
@@ -131,7 +135,7 @@ nonisolated final class BatterySampler: MonitorSampler {
                 MonitorMetric(name: "battery-flow", value: telemetryValue(
                     "battery-flow",
                     freshValue: BatteryPowerTelemetry.batteryFlowText(powerFlow?.batteryWatts),
-                    previous: previous,
+                    previous: previousFlow,
                     shouldCollect: shouldCollectTelemetry
                 )),
                 MonitorMetric(name: "health", value: telemetryValue(

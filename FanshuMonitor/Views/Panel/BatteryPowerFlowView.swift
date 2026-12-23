@@ -10,18 +10,38 @@ nonisolated struct BatteryPowerFlowPresentation: Equatable, Sendable {
 
     init(metrics: [MonitorMetric], isConnectedToPower: Bool) {
         self.isConnectedToPower = isConnectedToPower
-        adapterInputWatts = Self.watts(metrics, named: "adapter-input")
+        adapterInputWatts = isConnectedToPower ? Self.watts(metrics, named: "adapter-input") : nil
         systemLoadWatts = Self.watts(metrics, named: "system-load")
-        batteryWatts = Self.watts(metrics, named: "battery-flow")
+        let flow = Self.watts(metrics, named: "battery-flow")
+        batteryWatts = !isConnectedToPower && (flow ?? 0) > 0 ? nil : flow
     }
 
     var batteryIsSupplying: Bool {
-        (batteryWatts ?? 0) < -0.05
+        (batteryWatts ?? 0) <= -0.05
+    }
+
+    var batteryIsCharging: Bool {
+        (batteryWatts ?? 0) >= 0.05
+    }
+
+    var batteryTitle: String {
+        if batteryIsCharging { return String(localized: "power-flow.charging") }
+        if batteryIsSupplying { return String(localized: "power-flow.discharging") }
+        return String(localized: "power-flow.battery")
     }
 
     var batteryMagnitude: Double? {
         batteryWatts.map(abs)
     }
+
+    enum Route { case split, assist, battery }
+
+    var route: Route {
+        guard isConnectedToPower else { return .battery }
+        return batteryIsSupplying ? .assist : .split
+    }
+
+    var inputFraction: Double { fraction(adapterInputWatts) }
 
     var systemFraction: Double {
         fraction(systemLoadWatts)
@@ -32,9 +52,8 @@ nonisolated struct BatteryPowerFlowPresentation: Equatable, Sendable {
     }
 
     var hasActiveFlow: Bool {
-        [adapterInputWatts, systemLoadWatts, batteryMagnitude]
-            .compactMap { $0 }
-            .contains { $0 > 0.05 }
+        (systemLoadWatts ?? 0) >= 0.05 ||
+            (isConnectedToPower && ((adapterInputWatts ?? 0) >= 0.05 || batteryIsCharging || batteryIsSupplying))
     }
 
     private var allocationTotal: Double {
@@ -81,6 +100,7 @@ nonisolated enum PowerFlowAnimationPolicy {
 
 struct BatteryPowerFlowRow: View {
     let metrics: [MonitorMetric]
+    let batteryTint: Color
     let isConnectedToPower: Bool
     let isActive: Bool
     let theme: MonitorPanelTheme
@@ -104,16 +124,22 @@ struct BatteryPowerFlowRow: View {
                 .padding(.leading, 28)
 
             HStack(spacing: 6) {
-                flowNode(
-                    title: presentation.isConnectedToPower
-                        ? String(localized: "power-flow.input")
-                        : String(localized: "power-flow.battery"),
-                    value: presentation.isConnectedToPower
-                        ? formatted(presentation.adapterInputWatts)
-                        : formatted(presentation.batteryMagnitude),
-                    symbol: presentation.isConnectedToPower ? "powerplug.fill" : "battery.75percent",
-                    color: presentation.isConnectedToPower ? tint : .orange
-                )
+                VStack(spacing: 5) {
+                    flowNode(
+                        title: presentation.isConnectedToPower
+                            ? String(localized: "power-flow.input")
+                            : String(localized: "power-flow.battery"),
+                        value: presentation.isConnectedToPower
+                            ? formatted(presentation.adapterInputWatts)
+                            : formatted(presentation.batteryMagnitude),
+                        symbol: presentation.isConnectedToPower ? "powerplug.fill" : "battery.75percent",
+                        color: presentation.isConnectedToPower ? .cyan : batteryTint
+                    )
+                    if presentation.route == .assist {
+                        flowNode(title: presentation.batteryTitle, value: formatted(presentation.batteryMagnitude),
+                                 symbol: "battery.75percent", color: batteryTint)
+                    }
+                }
                 .frame(width: 62)
 
                 PowerFlowCanvas(
@@ -132,16 +158,14 @@ struct BatteryPowerFlowRow: View {
                         color: tint
                     )
 
-                    if presentation.isConnectedToPower {
+                    if presentation.route == .split {
                         flowNode(
-                            title: presentation.batteryIsSupplying
-                                ? String(localized: "power-flow.discharging")
-                                : String(localized: "power-flow.charging"),
+                            title: presentation.batteryTitle,
                             value: formatted(presentation.batteryMagnitude),
-                            symbol: presentation.batteryIsSupplying ? "battery.75percent" : "battery.100percent.bolt",
-                            color: presentation.batteryIsSupplying ? .orange : .green
+                            symbol: presentation.batteryIsCharging ? "battery.100percent.bolt" : "battery.75percent",
+                            color: batteryTint
                         )
-                        .opacity((presentation.batteryMagnitude ?? 0) > 0.05 ? 1 : 0.48)
+                        .opacity(presentation.batteryIsCharging || presentation.batteryIsSupplying ? 1 : 0.65)
                     }
                 }
                 .frame(width: 76)
@@ -187,7 +211,9 @@ struct BatteryPowerFlowRow: View {
         let source = presentation.isConnectedToPower
             ? "\(String(localized: "power-flow.input")) \(formatted(presentation.adapterInputWatts))"
             : "\(String(localized: "power-flow.battery")) \(formatted(presentation.batteryMagnitude))"
-        return "\(source), \(String(localized: "power-flow.system")) \(formatted(presentation.systemLoadWatts))"
+        let system = "\(String(localized: "power-flow.system")) \(formatted(presentation.systemLoadWatts))"
+        guard presentation.isConnectedToPower else { return "\(source), \(system)" }
+        return "\(source), \(system), \(presentation.batteryTitle) \(formatted(presentation.batteryMagnitude))"
     }
 }
 
@@ -214,32 +240,56 @@ private struct PowerFlowCanvas: NSViewRepresentable {
     }
 }
 
-private final class PowerFlowParticleLayer: CAReplicatorLayer {
-    let particle = CALayer()
-    var animationDirection = 0
-    var animationBounds = CGRect.null
-
-    override init() {
-        super.init()
-        instanceCount = 3
-        instanceDelay = PowerFlowAnimationPolicy.cycleDuration / 3
-        addSublayer(particle)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-}
-
 private final class PowerFlowLayerView: NSView {
-    private let trunkTrack = CAShapeLayer()
-    private let systemTrack = CAShapeLayer()
-    private let batteryTrack = CAShapeLayer()
-    private let trunkFlow = PowerFlowParticleLayer()
-    private let systemFlow = PowerFlowParticleLayer()
-    private let batteryFlow = PowerFlowParticleLayer()
+    private final class Branch {
+        let track = CAShapeLayer()
+        let pulse = CAShapeLayer()
 
+        func attach(to parent: CALayer) {
+            for shape in [track, pulse] {
+                shape.fillColor = nil
+                shape.lineCap = .round
+                parent.addSublayer(shape)
+            }
+            pulse.lineDashPattern = [7, 17]
+        }
+
+        func hide() {
+            track.isHidden = true
+            pulse.isHidden = true
+            pulse.removeAnimation(forKey: "flow")
+        }
+
+        func draw(_ path: CGPath, color: NSColor, fraction: Double, moving: Bool) {
+            let active = fraction > 0
+            track.isHidden = false
+            track.path = path
+            track.lineWidth = active ? 1.4 + 2.6 * fraction : 1.2
+            track.strokeColor = active ? color.withAlphaComponent(moving ? 0.32 : 0.78).cgColor
+                : NSColor.systemGray.withAlphaComponent(0.35).cgColor
+            pulse.isHidden = !moving || !active
+            guard !pulse.isHidden else {
+                pulse.removeAnimation(forKey: "flow")
+                return
+            }
+            pulse.path = path
+            pulse.lineWidth = track.lineWidth
+            pulse.strokeColor = color.cgColor
+            guard pulse.animation(forKey: "flow") == nil else { return }
+            // Advance by two full dash periods so the loop has no visible seam.
+            let animation = CABasicAnimation(keyPath: "lineDashPhase")
+            animation.fromValue = 0
+            animation.toValue = -48
+            animation.duration = PowerFlowAnimationPolicy.cycleDuration
+            animation.repeatCount = .infinity
+            animation.timingFunction = CAMediaTimingFunction(name: .linear)
+            pulse.add(animation, forKey: "flow")
+        }
+    }
+
+    private let input = Branch()
+    private let system = Branch()
+    private let battery = Branch()
     private var presentation: BatteryPowerFlowPresentation?
     private var tint = NSColor.controlAccentColor
     private var shouldAnimate = false
@@ -248,32 +298,25 @@ private final class PowerFlowLayerView: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        [trunkTrack, systemTrack, batteryTrack].forEach {
-            $0.fillColor = nil
-            $0.lineCap = .round
-            layer?.addSublayer($0)
-        }
-        [trunkFlow, systemFlow, batteryFlow].forEach {
-            layer?.addSublayer($0)
+        if let layer {
+            for branch in [input, system, battery] { branch.attach(to: layer) }
         }
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
+    required init?(coder: NSCoder) { fatalError() }
 
     override func layout() {
         super.layout()
-        guard renderedBounds != bounds else { return }
+        if renderedBounds != bounds { updatePaths() }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
         updatePaths()
     }
 
-    func configure(
-        presentation: BatteryPowerFlowPresentation,
-        tint: NSColor,
-        shouldAnimate: Bool
-    ) {
+    func configure(presentation: BatteryPowerFlowPresentation, tint: NSColor, shouldAnimate: Bool) {
         guard self.presentation != presentation || self.tint != tint
             || self.shouldAnimate != shouldAnimate || renderedBounds != bounds else { return }
         self.presentation = presentation
@@ -283,123 +326,40 @@ private final class PowerFlowLayerView: NSView {
     }
 
     private func updatePaths() {
-        guard let presentation, bounds.width > 4, bounds.height > 4 else { return }
-        renderedBounds = bounds
-
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        [trunkFlow, systemFlow, batteryFlow].forEach { $0.frame = bounds }
-
-        let start = CGPoint(x: 1, y: bounds.midY)
-        let end = CGPoint(x: bounds.maxX - 2, y: bounds.midY)
-        if presentation.isConnectedToPower {
-            let junction = CGPoint(x: bounds.width * 0.34, y: bounds.midY)
-            // Core Animation uses a bottom-left origin while SwiftUI places the
-            // system label above the battery label.
-            let endpointY = PowerFlowAnimationPolicy.endpointY(height: bounds.height)
-            let systemEnd = CGPoint(x: end.x, y: endpointY.system)
-            let batteryEnd = CGPoint(x: end.x, y: endpointY.battery)
-            let trunkPath = linePath(from: start, to: junction)
-            let systemPath = curvePath(from: junction, to: systemEnd)
-            let batteryPath = curvePath(from: junction, to: batteryEnd)
-            setBranch(
-                track: trunkTrack,
-                flow: trunkFlow,
-                path: trunkPath,
-                color: tint,
-                width: 2.2,
-                active: (presentation.adapterInputWatts ?? 0) > 0.05,
-                reversed: false
-            )
-            setBranch(
-                track: systemTrack,
-                flow: systemFlow,
-                path: systemPath,
-                color: tint,
-                width: 1.2 + 2.0 * presentation.systemFraction,
-                active: presentation.systemFraction > 0.005,
-                reversed: false
-            )
-            setBranch(
-                track: batteryTrack,
-                flow: batteryFlow,
-                path: batteryPath,
-                color: presentation.batteryIsSupplying ? .systemOrange : .systemGreen,
-                width: 1.2 + 2.0 * presentation.batteryFraction,
-                active: presentation.batteryFraction > 0.005,
-                reversed: presentation.batteryIsSupplying
-            )
-        } else {
-            setBranch(
-                track: trunkTrack,
-                flow: trunkFlow,
-                path: linePath(from: start, to: end),
-                color: .systemOrange,
-                width: 1.4 + 1.8 * presentation.systemFraction,
-                active: presentation.systemFraction > 0.005,
-                reversed: false
-            )
-            hideBranch(track: systemTrack, flow: systemFlow)
-            hideBranch(track: batteryTrack, flow: batteryFlow)
-        }
-        CATransaction.commit()
-    }
-
-    private func setBranch(
-        track: CAShapeLayer,
-        flow: PowerFlowParticleLayer,
-        path: CGPath,
-        color: NSColor,
-        width: CGFloat,
-        active: Bool,
-        reversed: Bool
-    ) {
-        track.path = path
-        track.strokeColor = color.withAlphaComponent(active ? 0.58 : 0.12).cgColor
-        track.lineWidth = active ? width : 1.1
-        track.isHidden = false
-
-        flow.isHidden = !active || !shouldAnimate
-        let particleSize = min(4.0, max(2.8, width + 0.8))
-        flow.particle.bounds = CGRect(x: 0, y: 0, width: particleSize, height: particleSize)
-        flow.particle.cornerRadius = particleSize / 2
-        flow.particle.backgroundColor = color.withAlphaComponent(0.96).cgColor
-        flow.particle.shadowColor = color.cgColor
-        flow.particle.shadowOpacity = 0
-        flow.particle.shadowOffset = .zero
-        if flow.isHidden {
-            flow.particle.removeAnimation(forKey: "power-flow")
-            flow.animationDirection = 0
-        } else {
-            animate(flow, path: reversed ? reversedPath(path) : path, reversed: reversed)
-        }
-    }
-
-    private func hideBranch(track: CAShapeLayer, flow: PowerFlowParticleLayer) {
-        track.isHidden = true
-        flow.isHidden = true
-        flow.particle.removeAnimation(forKey: "power-flow")
-        flow.animationDirection = 0
-    }
-
-    private func animate(_ layer: PowerFlowParticleLayer, path: CGPath, reversed: Bool) {
-        let direction = reversed ? -1 : 1
-        let pathBounds = path.boundingBoxOfPath
-        guard layer.animationDirection != direction
-                || layer.animationBounds != pathBounds
-                || layer.particle.animation(forKey: "power-flow") == nil else {
+        defer { CATransaction.commit() }
+        renderedBounds = bounds
+        guard window != nil, let p = presentation, bounds.width > 6, bounds.height > 4 else {
+            input.hide()
+            system.hide()
+            battery.hide()
             return
         }
-        layer.animationDirection = direction
-        layer.animationBounds = pathBounds
-        let animation = CAKeyframeAnimation(keyPath: "position")
-        animation.path = path
-        animation.calculationMode = .paced
-        animation.duration = PowerFlowAnimationPolicy.cycleDuration
-        animation.repeatCount = .infinity
-        animation.timingFunction = CAMediaTimingFunction(name: .linear)
-        animation.isRemovedOnCompletion = false
-        layer.particle.add(animation, forKey: "power-flow")
+        let left = CGPoint(x: 2, y: bounds.midY)
+        let right = CGPoint(x: bounds.maxX - 2, y: bounds.midY)
+        let y = PowerFlowAnimationPolicy.endpointY(height: bounds.height)
+        switch p.route {
+        case .split:
+            let joint = CGPoint(x: bounds.width * 0.35, y: bounds.midY)
+            input.draw(linePath(from: left, to: joint), color: .systemCyan, fraction: p.inputFraction, moving: shouldAnimate)
+            system.draw(curvePath(from: joint, to: CGPoint(x: right.x, y: y.system)),
+                        color: tint, fraction: p.systemFraction, moving: shouldAnimate)
+            battery.draw(curvePath(from: joint, to: CGPoint(x: right.x, y: y.battery)),
+                         color: .systemGreen, fraction: p.batteryFraction, moving: shouldAnimate)
+        case .assist:
+            let joint = CGPoint(x: bounds.width * 0.65, y: bounds.midY)
+            input.draw(curvePath(from: CGPoint(x: left.x, y: y.system), to: joint),
+                       color: .systemCyan, fraction: p.inputFraction, moving: shouldAnimate)
+            battery.draw(curvePath(from: CGPoint(x: left.x, y: y.battery), to: joint),
+                         color: .systemOrange, fraction: p.batteryFraction, moving: shouldAnimate)
+            system.draw(linePath(from: joint, to: right), color: tint, fraction: p.systemFraction, moving: shouldAnimate)
+        case .battery:
+            input.hide()
+            battery.hide()
+            system.draw(linePath(from: left, to: right), color: .systemOrange,
+                        fraction: p.systemFraction, moving: shouldAnimate)
+        }
     }
 
     private func linePath(from start: CGPoint, to end: CGPoint) -> CGPath {
@@ -416,44 +376,5 @@ private final class PowerFlowLayerView: NSView {
         path.move(to: start)
         path.addCurve(to: end, control1: control1, control2: control2)
         return path
-    }
-
-    private func reversedPath(_ path: CGPath) -> CGPath {
-        var elements: [(CGPathElementType, [CGPoint])] = []
-        path.applyWithBlock { pointer in
-            let element = pointer.pointee
-            let count = switch element.type {
-            case .moveToPoint, .addLineToPoint: 1
-            case .addQuadCurveToPoint: 2
-            case .addCurveToPoint: 3
-            case .closeSubpath: 0
-            @unknown default: 0
-            }
-            elements.append((element.type, Array(UnsafeBufferPointer(start: element.points, count: count))))
-        }
-        guard let start = elements.last?.1.last else { return path }
-        let reversed = CGMutablePath()
-        reversed.move(to: start)
-        for element in elements.reversed() {
-            switch element.0 {
-            case .moveToPoint:
-                continue
-            case .addLineToPoint:
-                if let end = elements.first?.1.first {
-                    reversed.addLine(to: end)
-                }
-            case .addCurveToPoint:
-                guard element.1.count == 3,
-                      let end = elements.first?.1.first else { continue }
-                reversed.addCurve(
-                    to: end,
-                    control1: element.1[1],
-                    control2: element.1[0]
-                )
-            default:
-                continue
-            }
-        }
-        return reversed
     }
 }

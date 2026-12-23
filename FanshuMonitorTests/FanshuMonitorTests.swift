@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import SwiftUI
 import Testing
 @testable import FanshuMonitor
 
@@ -758,6 +759,42 @@ struct FanshuMonitorTests {
         #expect(MonitorKind.cpu.resolvedPanelMetricIDs(from: ["system"]) == ["system"])
     }
 
+    @MainActor @Test func batteryIconColorsFollowRoundedPercentage() {
+        #expect(BatteryLevelTint.color(for: 10.4) == .red)
+        #expect(BatteryLevelTint.color(for: 11) == .orange)
+        #expect(BatteryLevelTint.color(for: 25) == .orange)
+        #expect(BatteryLevelTint.color(for: 26) == .teal)
+        #expect(BatteryLevelTint.color(for: 50) == .teal)
+        #expect(BatteryLevelTint.color(for: 51) == .green)
+        #expect(BatteryLevelTint.color(for: .nan) == .secondary)
+    }
+
+    @Test func powerFlowRejectsStaleDirectionAfterUnplugging() {
+        #expect(BatteryPowerConnectionState.charging.canReuseFlow(from: "charging"))
+        #expect(!BatteryPowerConnectionState.connected.canReuseFlow(from: "charging"))
+        #expect(!BatteryPowerConnectionState.battery.canReuseFlow(from: "ac-power"))
+        #expect(!BatteryPowerConnectionState.unknown.canReuseFlow(from: "unknown"))
+        let unplugged = BatteryPowerFlowPresentation(metrics: [
+            MonitorMetric(name: "adapter-input", value: "60 W"),
+            MonitorMetric(name: "battery-flow", value: "+45 W")
+        ], isConnectedToPower: false)
+        #expect(unplugged.adapterInputWatts == nil)
+        #expect(unplugged.batteryWatts == nil)
+        #expect(!unplugged.hasActiveFlow)
+    }
+
+    @Test func idleAndUnknownPowerDoNotIndicateCharging() {
+        for value in ["0 W", "--"] {
+            let flow = BatteryPowerFlowPresentation(metrics: [
+                MonitorMetric(name: "battery-flow", value: value)
+            ], isConnectedToPower: true)
+            #expect(!flow.batteryIsCharging)
+            #expect(!flow.batteryIsSupplying)
+            #expect(flow.batteryMagnitude == (value == "--" ? nil : 0))
+            #expect(!flow.hasActiveFlow)
+        }
+    }
+
     @Test func batteryPowerFlowPresentationTracksAllocationAndDirection() {
         let charging = BatteryPowerFlowPresentation(
             metrics: [
@@ -768,6 +805,15 @@ struct FanshuMonitorTests {
             isConnectedToPower: true
         )
         #expect(charging.systemFraction == 1.0 / 3.0)
+        #expect(charging.route == .split)
+        let assist = BatteryPowerFlowPresentation(metrics: [
+            .init(name: "adapter-input", value: "45 W"),
+            .init(name: "battery-flow", value: "-15 W"),
+            .init(name: "system-load", value: "60 W")
+        ], isConnectedToPower: true)
+        #expect(assist.route == .assist)
+        #expect(assist.inputFraction == 0.75)
+        #expect(assist.batteryFraction == 0.25)
         #expect(charging.batteryFraction == 2.0 / 3.0)
         #expect(charging.batteryIsSupplying == false)
         #expect(charging.hasActiveFlow)
@@ -781,6 +827,7 @@ struct FanshuMonitorTests {
             isConnectedToPower: false
         )
         #expect(discharging.batteryIsSupplying)
+        #expect(discharging.route == .battery)
         #expect(discharging.systemFraction == 1)
         #expect(discharging.batteryFraction == 1)
     }
