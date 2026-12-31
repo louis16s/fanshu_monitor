@@ -34,6 +34,10 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Test source release checks
+        if: matrix.xcode_major == '26'
+        run: node --test scripts/verify_source_release.test.js
+
       - name: Select toolchain
         run: |
           set -euo pipefail
@@ -80,13 +84,13 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-      - name: Build Direct app
+      - name: Build Direct app (Release)
         run: |
           set -o pipefail
           xcodebuild \
             -project '番薯monitor.xcodeproj' \
             -target FanshuMonitorDirect \
-            -configuration Debug \
+            -configuration Release \
             CODE_SIGNING_ALLOWED=NO \
             build
 

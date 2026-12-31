@@ -5,12 +5,19 @@
 每次推送到 `main` 或创建 Pull Request 时，GitHub Actions 会执行：
 
 1. Direct target 单元测试
-2. Direct app Debug 构建
+2. Direct app Release 构建（不签名，Debug 由单元测试和 UI 测试覆盖）
 3. UI 测试 bundle 构建
 4. UI 启动冒烟测试
 5. Direct app Release 静态分析
 
 UI 测试失败时会保留 `.xcresult` 和日志。冒烟用例验证应用启动不弹出独立窗口、从菜单栏打开面板，以及设置常规页首次打开和关闭后重开。硬件快捷键不在 UI 自动化覆盖范围内
+
+## 源码发布
+
+1. 推送到 `main`，等同一提交的 macOS 26 和 27 CI 通过后，再推送指向该提交的 `vX.Y.Z` 标签。轻量标签和附注标签都可以。
+2. Source Release 在普通运行器上核对标签、`VERSION`、所有 `MARKETING_VERSION` 和 `docs/RELEASE_NOTES.md` 对应章节。只接受该提交在 `main` 上由 push 触发的最新 CI，不能用其他提交、PR 或手动运行代替。
+3. 分支和标签同时推送时，最多等 2 分钟让 CI 出现，之后每 30 秒检查一次，总等待上限 95 分钟。CI 失败或取消时停止；在原 CI 页面重跑成功后，重跑 Source Release 即可，无需重打标签。
+4. 发布前复核远端标签指向。已有 Release 不覆盖，不重复运行 Xcode，不上传本机构建产物。可用 `node --test scripts/verify_source_release.test.js` 离线验证发布条件。
 
 ## 本地验证
 

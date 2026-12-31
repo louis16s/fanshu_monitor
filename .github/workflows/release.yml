@@ -9,61 +9,53 @@ concurrency:
   group: source-release-${{ github.ref }}
   cancel-in-progress: false
 
-permissions:
-  contents: write
+permissions: {}
 
 jobs:
-  verify-and-release:
-    name: Verify and publish source-only release
-    runs-on: xcode-27
+  verify:
+    if: ${{ !github.event.deleted }}
+    name: Check version, release notes and main CI
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      commit: ${{ steps.gate.outputs.commit }}
+      notes: ${{ steps.gate.outputs.notes }}
     steps:
-      - name: Checkout
+      - name: Checkout tagged source
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
 
-      - name: Verify toolchain
-        run: |
-          set -euo pipefail
-          xcodebuild -version
-          test "$(xcodebuild -version | awk 'NR == 1 { sub(/\..*/, "", $2); print $2 }')" = 27
-          test "$(sw_vers -productVersion | cut -d. -f1)" = 27
-
-      - name: Verify tag matches app version
+      - name: Require successful CI for this commit
+        id: gate
         env:
-          TAG_NAME: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/verify_source_release.js
+
+  publish:
+    name: Publish source only
+    needs: verify
+    if: needs.verify.outputs.commit != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Publish only if the tag still points to the verified commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          COMMIT: ${{ needs.verify.outputs.commit }}
+          NOTES: ${{ fromJSON(needs.verify.outputs.notes) }}
         run: |
           set -euo pipefail
-          tag_version="${TAG_NAME#v}"
-          app_version="$(
-            xcodebuild -project '番薯monitor.xcodeproj' -scheme '番薯Monitor' \
-              -configuration Release -showBuildSettings |
-              awk '$1 == "MARKETING_VERSION" && $2 == "=" && !found { version = $3; found = 1 } END { if (found) print version }'
-          )"
-          test -n "$app_version"
-          test "$tag_version" = "$app_version"
-          test "$tag_version" = "$(cat VERSION)"
-          awk -v version="$tag_version" '
-            /^## / { if (found) exit; found = ($0 == "## " version); next }
-            found { print }
-          ' docs/RELEASE_NOTES.md > "$RUNNER_TEMP/release-notes.md"
-          grep -q '[^[:space:]]' "$RUNNER_TEMP/release-notes.md"
-
-      - name: Run tests
-        run: |
-          xcodebuild -project '番薯monitor.xcodeproj' -scheme '番薯Monitor' \
-            -configuration Debug -destination 'platform=macOS,arch=arm64' \
-            -parallel-testing-enabled NO -only-testing:FanshuMonitorTests \
-            CODE_SIGNING_ALLOWED=NO test
-
-      - name: Build locally runnable ad-hoc signed app
-        run: |
-          xcodebuild -project '番薯monitor.xcodeproj' -scheme '番薯Monitor' \
-            -configuration Release -destination 'generic/platform=macOS' \
-            CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=YES CODE_SIGNING_ALLOWED=YES build
-
-      - name: Create source-only release
-        uses: softprops/action-gh-release@b4309332981a82ec1c5618f44dd2e27cc8bfbfda # v3.0.0
-        with:
-          body_path: ${{ runner.temp }}/release-notes.md
-          generate_release_notes: false
+          test -n "$NOTES"
+          current=$(gh api "repos/$GH_REPO/commits/refs/tags/$GITHUB_REF_NAME?per_page=1" --jq .sha)
+          if [[ "$current" != "$COMMIT" ]]; then
+            echo "::error::Tag changed after verification; refusing to publish."
+            exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes "$NOTES"
