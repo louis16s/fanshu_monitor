@@ -1477,6 +1477,22 @@ struct DisplayControlWorkerTests {
         #expect(recorder.values == [30])
     }
 
+    @Test func disconnectOnlyCancelsWritesForRemovedDisplays() {
+        let worker = DisplayControlWorker()
+        let recorder = ThreadSafeValues()
+        let kept = DispatchSemaphore(value: 0)
+        for id in [CGDirectDisplayID(1), CGDirectDisplayID(2)] {
+            worker.setValue(Double(id), for: ControlKey(displayID: id, control: .brightness),
+                            sequence: UInt64(id), mode: .coalesced,
+                            performWrite: { recorder.append($0); return true },
+                            completion: { _ in if id == 2 { kept.signal() } })
+        }
+        worker.cancelPendingWrites(for: [1])
+        worker.flushPendingWritesForTesting()
+        #expect(kept.wait(timeout: .now() + 2) == .success)
+        #expect(recorder.values == [2])
+    }
+
     @Test func slowDisplayDoesNotBlockAnotherDisplay() {
         let worker = DisplayControlWorker()
         let slowStarted = DispatchSemaphore(value: 0)

@@ -3,6 +3,7 @@ import SwiftUI
 
 struct SettingsRootView: View {
     @ObservedObject var settings: MonitorSettings
+    let f50: F50Monitor?
     @ObservedObject var mouseController: MouseControlController
     @ObservedObject var lockScreenController: LockScreenPolicyController
     let updateChecker: UpdateChecker
@@ -47,6 +48,8 @@ struct SettingsRootView: View {
             ModuleSettingsView(kind: kind, settings: settings)
         case .displayModule:
             DisplayModuleSettingsView(settings: settings)
+        case .f50:
+            F50SettingsView(settings: settings, monitor: f50)
         case .about:
             AboutSettingsView(settings: settings, updateChecker: updateChecker)
         }
@@ -120,8 +123,12 @@ private final class SettingsWindowTrackingView: NSView {
     func registerWindowIfNeeded() {
         guard let window, registeredWindow !== window else { return }
         registeredWindow = window
-        window.setStableSettingsSize()
-        SettingsWindowPresenter.register(window)
+        // SwiftUI can attach the view during an AppKit layout pass.
+        DispatchQueue.main.async { [weak self, weak window] in
+            guard let self, let window, self.window === window else { return }
+            window.setStableSettingsSize()
+            SettingsWindowPresenter.register(window)
+        }
     }
 }
 
@@ -147,6 +154,8 @@ extension SettingsTab {
             return .lockScreen
         case .mouse:
             return .mouse
+        case .f50:
+            return .f50
         case .about:
             return .about
         }

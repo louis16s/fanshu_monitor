@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Testing
 @testable import FanshuMonitor
@@ -39,6 +40,26 @@ struct PreferencesCodecTests {
 }
 
 struct PowerFlowAnimationPolicyTests {
+    @Test func incomingPulsesMeetAtJunctionAcrossWidthsAndRoutes() {
+        for width in [84.0, 100, 117.5] {
+            let joint = CGPoint(x: width * 0.65, y: 27)
+            let trunk = CGMutablePath()
+            trunk.move(to: CGPoint(x: 2, y: 27))
+            trunk.addLine(to: joint)
+            let pitch = PowerFlowAnimationPolicy.pitch
+            let phase = PowerFlowAnimationPolicy.incomingPhase(trunk)
+            #expect(abs((joint.x - 2 + phase).remainder(dividingBy: pitch)) < 0.001)
+            let phases = [13.5, 40.5].map { y in
+                let path = CGMutablePath()
+                path.move(to: CGPoint(x: 2, y: y))
+                path.addCurve(to: joint, control1: CGPoint(x: 24, y: y), control2: CGPoint(x: 36, y: 27))
+                return PowerFlowAnimationPolicy.incomingPhase(path)
+            }
+            #expect(abs(phases[0] - phases[1]) < 0.001)
+            #expect(abs(phases[0] - phase) > 0.1)
+        }
+    }
+
     @Test func presentationAblationPreservesOutput() {
         let metrics: [MonitorMetric] = [
             .init(name: "adapter-input", value: "47.6 W"),

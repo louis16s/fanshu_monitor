@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 struct MonitorPanelView: View {
@@ -8,6 +9,7 @@ struct MonitorPanelView: View {
     @Environment(\.openSettings) private var openSettings
     @Namespace private var glassNamespace
     @ObservedObject private var panelExpansionState: PanelExpansionState
+    @State private var moduleHeightLimit: CGFloat = 720
 
     init(store: MonitorStore, settings: MonitorSettings) {
         self.store = store
@@ -16,17 +18,29 @@ struct MonitorPanelView: View {
     }
 
     var body: some View {
-        WindowResidentContent(releasesContentWhenHidden: false, onVisibilityChanged: store.setPanelVisible) {
+        WindowResidentContent(releasesContentWhenHidden: store.unloadHiddenPanel, onVisibilityChanged: { visible in
+            if visible { updateModuleHeightLimit() }
+            store.setPanelVisible(visible)
+        }) {
             panelContent
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
+            if store.isPanelVisible { updateModuleHeightLimit() }
         }
         .containerBackground(.clear, for: .window)
         .background(TransparentWindowBackground(colorSchemeOverride: settings.themePreference.colorScheme))
     }
 
+    private func updateModuleHeightLimit() {
+        let point = NSEvent.mouseLocation
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main else { return }
+        // Reserve the header, inter-row spacing, panel insets and menu window margins.
+        moduleHeightLimit = max(160, screen.visibleFrame.height - 28 - 7 - 18 - 16)
+    }
+
     private var panelContent: some View {
         let theme = MonitorPanelTheme(
             palette: MonitorPalette(
-                preference: settings.colorSchemePreference,
                 colorScheme: colorScheme
             )
         )
@@ -35,20 +49,32 @@ struct MonitorPanelView: View {
             VStack(spacing: 7) {
                 header(theme: theme)
 
-                ForEach(store.modules) { module in
-                    row(for: module, theme: theme)
-                        .glassEffectID("metric-\(module.kind.id)", in: glassNamespace)
-                }
+                PanelDetailList(maximumHeight: moduleHeightLimit, scrollIdentifier: "panel.modules") {
+                    VStack(spacing: 7) {
+                        ForEach(store.modules) { module in
+                            row(for: module, theme: theme)
+                                .glassEffectID("metric-\(module.kind.id)", in: glassNamespace)
+                        }
 
-                if settings.displayModuleVisible {
-                    DisplayControlsSection(
-                        settings: settings,
-                        controller: store.displayController,
-                        isExpanded: panelExpansionState.isExpanded(.display)
-                    ) {
-                        panelExpansionState.toggle(.display)
+                        if settings.f50Enabled, let monitor = store.f50 {
+                            F50PanelRow(monitor: monitor, theme: theme, metrics: settings.f50Metrics,
+                                        header: settings.f50HeaderPreference, expanded: panelExpansionState.isExpanded(.f50)) {
+                                withAnimation(.smooth(duration: 0.18)) { panelExpansionState.toggle(.f50) }
+                            }
+                            .glassEffectID("f50", in: glassNamespace)
+                        }
+
+                        if settings.displayModuleVisible {
+                            DisplayControlsSection(
+                                settings: settings,
+                                controller: store.displayController,
+                                isExpanded: panelExpansionState.isExpanded(.display)
+                            ) {
+                                panelExpansionState.toggle(.display)
+                            }
+                            .glassEffectID("display-controls", in: glassNamespace)
+                        }
                     }
-                        .glassEffectID("display-controls", in: glassNamespace)
                 }
             }
             .padding(.top, 8)
@@ -129,33 +155,12 @@ struct MonitorPanelView: View {
     @ViewBuilder
     private func row(for module: MonitorModule, theme: MonitorPanelTheme) -> some View {
         switch module.kind {
-        case .cpu:
+        case .cpu, .gpu, .memory:
             MetricGlassRow(
                 module: module,
                 theme: theme,
                 detail: module.summary,
                 samples: module.samples,
-                details: enabledMetrics(for: module),
-                isExpanded: panelExpansionState.isExpanded(.module(module.kind))
-            ) {
-                toggleExpansion(for: module.kind)
-            }
-        case .gpu:
-            MetricGlassRow(
-                module: module,
-                theme: theme,
-                detail: module.summary,
-                samples: module.samples,
-                details: enabledMetrics(for: module),
-                isExpanded: panelExpansionState.isExpanded(.module(module.kind))
-            ) {
-                toggleExpansion(for: module.kind)
-            }
-        case .memory:
-            MetricGlassRow(
-                module: module,
-                theme: theme,
-                detail: module.summary,
                 details: enabledMetrics(for: module),
                 isExpanded: panelExpansionState.isExpanded(.module(module.kind))
             ) {

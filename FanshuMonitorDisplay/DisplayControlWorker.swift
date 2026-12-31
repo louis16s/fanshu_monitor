@@ -64,6 +64,15 @@ nonisolated final class DisplayControlWorker: @unchecked Sendable {
         }
     }
 
+    func cancelPendingWrites(for removed: Set<CGDirectDisplayID>) {
+        stateQueue.async {
+            for key in Array(self.pendingWrites.keys) where removed.contains(key.displayID) {
+                self.cancelPendingWrite(for: key)
+            }
+            self.latestWrites = self.latestWrites.filter { !removed.contains($0.key.displayID) }
+        }
+    }
+
     func cancelBuiltInRecovery() {
         lifecycleLock.withLock { recoveryGeneration &+= 1 }
     }

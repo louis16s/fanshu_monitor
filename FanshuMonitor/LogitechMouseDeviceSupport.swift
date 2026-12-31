@@ -71,78 +71,77 @@ nonisolated final class LogitechMousePresenceMonitor: @unchecked Sendable {
     typealias PresenceHandler = @Sendable (Bool) -> Void
 
     private let queue = DispatchQueue(label: "com.fanshu.monitor.mouse-presence", qos: .utility)
-    private let stateLock = NSLock()
-    private var timer: DispatchSourceTimer?
+    // All manager access and callbacks are serialized on queue.
+    private var manager: IOHIDManager?
     private var handler: PresenceHandler?
     private var lastPresence: Bool?
 
+    private final class Registration: @unchecked Sendable {
+        weak var owner: LogitechMousePresenceMonitor?
+        init(_ owner: LogitechMousePresenceMonitor) { self.owner = owner }
+    }
+    private var registration: Registration?
+
     deinit {
-        stop()
+        if let manager { IOHIDManagerCancel(manager) }
     }
 
     func start(handler: @escaping PresenceHandler) {
-        let shouldStart = stateLock.withLock {
+        queue.async { [weak self] in
+            guard let self else { return }
             self.handler = handler
-            guard self.timer == nil else { return false }
-            return true
+            if self.manager == nil { self.install() }
+            self.publishPresence(force: true)
         }
-        guard shouldStart else {
-            refresh()
-            return
-        }
+    }
 
-        let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(
-            deadline: .now(),
-            repeating: .seconds(5),
-            leeway: .seconds(1)
-        )
-        timer.setEventHandler { [weak self] in
-            self?.publishPresence(force: false)
+    private func install() {
+        let manager = IOHIDManagerCreate(kCFAllocatorDefault, 0)
+        let registration = Registration(self)
+        self.manager = manager
+        self.registration = registration
+        IOHIDManagerSetDeviceMatching(manager, [
+            kIOHIDVendorIDKey as String: LogitechMouseDeviceMatcher.vendorID
+        ] as CFDictionary)
+        let callback: IOHIDDeviceCallback = { context, _, _, _ in
+            guard let context else { return }
+            let token = Unmanaged<Registration>.fromOpaque(context).takeUnretainedValue()
+            guard let owner = token.owner, owner.registration === token else { return }
+            owner.publishPresence(force: false)
         }
-        stateLock.withLock {
-            self.timer = timer
-            lastPresence = nil
+        let context = Unmanaged.passUnretained(registration).toOpaque()
+        IOHIDManagerRegisterDeviceMatchingCallback(manager, callback, context)
+        IOHIDManagerRegisterDeviceRemovalCallback(manager, callback, context)
+        IOHIDManagerSetDispatchQueue(manager, queue)
+        // Keep the callback context alive until IOKit has drained prior events.
+        IOHIDManagerSetCancelHandler(manager) { [registration] in
+            withExtendedLifetime(registration) {}
         }
-        timer.resume()
+        IOHIDManagerActivate(manager)
     }
 
     func refresh() {
-        enqueuePresenceRefresh(force: true)
-    }
-
-    private func enqueuePresenceRefresh(force: Bool) {
-        queue.async { [weak self] in
-            self?.publishPresence(force: force)
-        }
+        queue.async { [weak self] in self?.publishPresence(force: true) }
     }
 
     func stop() {
-        let timer = stateLock.withLock {
-            let value = self.timer
-            self.timer = nil
-            handler = nil
-            lastPresence = nil
-            return value
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.handler = nil
+            self.registration = nil
+            self.lastPresence = nil
+            if let manager = self.manager { IOHIDManagerCancel(manager) }
+            self.manager = nil
         }
-        timer?.setEventHandler {}
-        timer?.cancel()
     }
 
     private func publishPresence(force: Bool) {
-        let snapshot = stateLock.withLock { (timer, handler, lastPresence) }
-        guard let timer = snapshot.0, let handler = snapshot.1 else { return }
-        let isPresent = LogitechMouseDeviceDiscovery.hasSupportedDevice()
-        guard force || snapshot.2 != isPresent else { return }
-
-        let shouldNotify = stateLock.withLock {
-            guard self.timer === timer else { return false }
-            lastPresence = isPresent
-            return true
-        }
-        guard shouldNotify else { return }
-        AppLogger.mouse.info("Logitech mouse presence changed: \(isPresent, privacy: .public)")
-        handler(isPresent)
+        guard let manager, let handler else { return }
+        let devices = IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice>
+        let present = devices?.contains(where: LogitechMouseDeviceMatcher.isSupported) ?? false
+        guard force || lastPresence != present else { return }
+        lastPresence = present
+        handler(present)
     }
 }
 

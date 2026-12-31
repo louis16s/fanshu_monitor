@@ -7,12 +7,16 @@ final class PreviewRenderer: NSObject, NSApplicationDelegate, WKNavigationDelega
     private let webView: WKWebView
     private let outputURL: URL
     private let rootURL: URL
+    private let language: String
     private var hasRendered = false
 
-    init(root: URL) {
+    init(root: URL, language: String) {
         rootURL = root
-        outputURL = root.appendingPathComponent("docs/images/site-preview.png")
+        self.language = language
+        let filename = language == "en" ? "site-preview.en.png" : "site-preview.png"
+        outputURL = root.appendingPathComponent("docs/images/\(filename)")
         let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
         webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 1280, height: 720), configuration: configuration)
         window = NSWindow(
             contentRect: NSRect(x: 80, y: 80, width: 1280, height: 720),
@@ -32,8 +36,8 @@ final class PreviewRenderer: NSObject, NSApplicationDelegate, WKNavigationDelega
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        window.makeKeyAndOrderFront(nil)
-        webView.loadFileURL(rootURL.appendingPathComponent("docs/zh/index.html"), allowingReadAccessTo: rootURL)
+        window.orderBack(nil)
+        webView.loadFileURL(rootURL.appendingPathComponent("docs/\(language)/index.html"), allowingReadAccessTo: rootURL)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -52,13 +56,14 @@ final class PreviewRenderer: NSObject, NSApplicationDelegate, WKNavigationDelega
                       let bitmap = NSBitmapImageRep(data: tiff),
                       let png = bitmap.representation(using: .png, properties: [:]) else {
                     fputs("Could not capture website preview: \(error?.localizedDescription ?? "unknown error")\n", stderr)
-                    return
+                    exit(1)
                 }
                 do {
                     try png.write(to: outputURL, options: .atomic)
                     print("Rendered website preview at \(outputURL.path)")
                 } catch {
                     fputs("Could not write website preview: \(error)\n", stderr)
+                    exit(1)
                 }
             }
         }
@@ -66,5 +71,7 @@ final class PreviewRenderer: NSObject, NSApplicationDelegate, WKNavigationDelega
 }
 
 let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-let renderer = PreviewRenderer(root: root)
+let language = CommandLine.arguments.dropFirst().first ?? "zh"
+guard ["zh", "en"].contains(language) else { exit(2) }
+let renderer = PreviewRenderer(root: root, language: language)
 NSApplication.shared.run()

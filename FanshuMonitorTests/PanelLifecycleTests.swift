@@ -28,6 +28,44 @@ struct SparklineRenderingTests {
     }
 }
 
+@MainActor
+struct CodexPanelLayoutTests {
+    @Test func longTaskListsScrollWithinTheModuleAndKeepTheQuotaRows() throws {
+        let module = MonitorModule.placeholder(kind: .codex)
+        let width = MonitorConstants.panelWidth - 20
+        let quota = [MonitorMetric(name: .weekly, value: "64%"),
+                     MonitorMetric(name: .weeklyReset, value: "12.31")]
+        func layout(_ count: Int, showQuota: Bool = true) -> CGSize {
+            let items = (0..<count).map { index in
+                CodexTaskProgress(
+                    id: String(index), title: String(repeating: "测试长对话标题", count: 12),
+                    completedSteps: 1, totalSteps: 3, activeStep: nil
+                )
+            }
+            let view = MetricGlassRow(
+                module: module, theme: MonitorPanelTheme(palette: MonitorPalette(colorScheme: .light)),
+                detail: "Plus", details: showQuota ? quota : [],
+                codexQuota: CodexQuotaPresentation(metrics: quota),
+                codexTasks: items, isExpanded: true
+            ).frame(width: width)
+            let host = NSHostingView(rootView: view)
+            host.layoutSubtreeIfNeeded()
+            return host.fittingSize
+        }
+        let empty = layout(0)
+        let single = layout(1)
+        let many = layout(16)
+        let more = layout(32)
+        #expect(empty.width == width && single.width == width && many.width == width)
+        #expect(single.height > empty.height)
+        #expect(single.height < empty.height + 65)
+        #expect(many.height > single.height + 90)
+        #expect(many.height <= empty.height + 200)
+        #expect(many == more)
+        #expect(many.height > layout(16, showQuota: false).height)
+    }
+}
+
 struct PanelTransitionSamplingTests {
     @Test func keepsOnlyVisibleGPUWarmupAcrossPanelVisibilityChanges() {
         #expect(MonitorSamplingPolicy.panelTransitionCarryover(visibleKinds: [.cpu, .gpu, .memory]) == [.gpu])

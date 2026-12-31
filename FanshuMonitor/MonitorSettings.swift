@@ -34,49 +34,6 @@ enum AppThemePreference: String, CaseIterable, Identifiable {
     }
 }
 
-enum MonitorColorSchemePreference: String, CaseIterable, Identifiable {
-    case systemBlue
-    case graphite
-    case rose
-    case aurora
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .systemBlue:
-            String(localized: "color-scheme.system-blue")
-        case .graphite:
-            String(localized: "color-scheme.graphite")
-        case .rose:
-            String(localized: "color-scheme.rose")
-        case .aurora:
-            String(localized: "color-scheme.aurora")
-        }
-    }
-
-    var previewColors: [Color] {
-        switch self {
-        case .systemBlue:
-            [Color(hex: 0xD27A4A), Color(hex: 0x5D8CF0), Color(hex: 0x42A39A), Color(hex: 0x8B5CF6)]
-        case .graphite:
-            [Color(hex: 0xC2410C), Color(hex: 0x475569), Color(hex: 0x0D9488), Color(hex: 0xBE185D)]
-        case .rose:
-            [Color(hex: 0xE11D48), Color(hex: 0x7C3AED), Color(hex: 0x0891B2), Color(hex: 0xF59E0B)]
-        case .aurora:
-            [Color(hex: 0xF97316), Color(hex: 0x06B6D4), Color(hex: 0x22C55E), Color(hex: 0xA855F7)]
-        }
-    }
-
-    static func migratedValue(_ rawValue: String?) -> Self {
-        switch rawValue {
-        case "teal": .aurora
-        case "nightVoyage": .systemBlue
-        default: rawValue.flatMap(Self.init(rawValue:)) ?? .systemBlue
-        }
-    }
-}
-
 enum AppLanguagePreference: String, CaseIterable, Identifiable {
     case system
     case simplifiedChinese
@@ -142,7 +99,7 @@ final class MonitorSettings: ObservableObject {
     @Published var launchAtLogin: Bool = false
     @Published var themePreference: AppThemePreference = .system
     @Published var languagePreference: AppLanguagePreference = .system
-    @Published var colorSchemePreference: MonitorColorSchemePreference = .systemBlue
+    @Published var festivalIcon: FestivalIcon = .automatic
     @Published var ringSource: HaloRingSource = .combined
     @Published var showBuiltInDisplays: Bool = true
     @Published var displayModuleVisible: Bool = true
@@ -155,6 +112,11 @@ final class MonitorSettings: ObservableObject {
     @Published var displaySoftwareDimmingEnabled: Bool = true
     @Published var brightnessKeyStepPercent: Double = 5
     @Published var codexRefreshIntervalMinutes: Double = 5
+    @Published var codexRecoveryAlertsEnabled = false
+    @Published var f50Enabled = false
+    @Published var f50HeaderPreference: F50HeaderPreference = .remaining
+    @Published var f50Metrics = F50Metric.defaults
+    @Published var f50LimitAlertsEnabled = true
     @Published var codexAdaptiveRefreshIntervalMinutes: Double = 1
     @Published var codexHeaderDetailPreference: CodexHeaderDetailPreference = .plan
     @Published var codexLocalProxyEnabled = false
@@ -201,11 +163,9 @@ final class MonitorSettings: ObservableObject {
         let languageRawValue = defaults.string(forKey: Keys.languagePreference) ?? AppLanguagePreference.system.rawValue
         languagePreference = AppLanguagePreference(rawValue: languageRawValue) ?? .system
 
-        colorSchemePreference = MonitorColorSchemePreference.migratedValue(
-            defaults.string(forKey: Keys.colorSchemePreference)
-        )
 
         let ringSourceRawValue = defaults.string(forKey: Keys.ringSource) ?? HaloRingSource.combined.rawValue
+        festivalIcon = defaults.string(forKey: Keys.festivalIcon).flatMap(FestivalIcon.init(rawValue:)) ?? .automatic
         ringSource = HaloRingSource(rawValue: ringSourceRawValue) ?? .combined
 
         showBuiltInDisplays = defaults.object(forKey: Keys.showBuiltInDisplays) as? Bool ?? true
@@ -222,6 +182,14 @@ final class MonitorSettings: ObservableObject {
             fallback: 5,
             range: 1...20
         )
+        codexRecoveryAlertsEnabled = defaults.bool(forKey: Keys.codexRecoveryAlertsEnabled)
+        f50Enabled = defaults.bool(forKey: Keys.f50Enabled)
+        f50HeaderPreference = defaults.string(forKey: Keys.f50HeaderPreference)
+            .flatMap(F50HeaderPreference.init(rawValue:)) ?? .remaining
+        if let saved = defaults.stringArray(forKey: Keys.f50Metrics) {
+            f50Metrics = Set(saved.compactMap(F50Metric.init(rawValue:)))
+        }
+        f50LimitAlertsEnabled = defaults.object(forKey: Keys.f50LimitAlertsEnabled) as? Bool ?? true
         codexRefreshIntervalMinutes = Self.boundedStoredDouble(
             defaults.object(forKey: Keys.codexRefreshIntervalMinutes),
             fallback: 5,
@@ -591,7 +559,7 @@ final class MonitorSettings: ObservableObject {
     func resetAll() {
         themePreference = .system
         languagePreference = .system
-        colorSchemePreference = .systemBlue
+        festivalIcon = .automatic
         ringSource = .combined
         showBuiltInDisplays = true
         displayModuleVisible = true
@@ -604,6 +572,11 @@ final class MonitorSettings: ObservableObject {
         displaySoftwareDimmingEnabled = true
         brightnessKeyStepPercent = 5
         codexRefreshIntervalMinutes = 5
+        codexRecoveryAlertsEnabled = false
+        f50Enabled = false
+        f50HeaderPreference = .remaining
+        f50Metrics = F50Metric.defaults
+        f50LimitAlertsEnabled = true
         codexAdaptiveRefreshIntervalMinutes = 1
         codexHeaderDetailPreference = .plan
         codexLocalProxyEnabled = false
@@ -634,7 +607,7 @@ enum Keys {
     static let launchAtLoginDesired = "settings.launchAtLoginDesired"
     static let themePreference = "settings.themePreference"
     static let languagePreference = "settings.languagePreference"
-    static let colorSchemePreference = "settings.colorSchemePreference"
+    static let festivalIcon = "settings.festivalIcon"
     static let ringSource = "settings.ringSource"
     static let displayModuleVisible = "settings.display.moduleVisible"
     static let showBuiltInDisplays = "settings.display.showBuiltInDisplays"
@@ -647,6 +620,11 @@ enum Keys {
     static let displaySoftwareDimmingEnabled = "settings.display.softwareDimmingEnabled"
     static let brightnessKeyStepPercent = "settings.display.brightnessKeyStepPercent"
     static let codexRefreshIntervalMinutes = "settings.codexRefreshIntervalMinutes"
+    static let codexRecoveryAlertsEnabled = "settings.codex.recoveryAlerts"
+    static let f50Enabled = "settings.f50.enabled"
+    static let f50HeaderPreference = "settings.f50.header"
+    static let f50Metrics = "settings.f50.metrics"
+    static let f50LimitAlertsEnabled = "settings.f50.limitAlerts"
     static let codexAdaptiveRefreshIntervalMinutes = "settings.codexAdaptiveRefreshIntervalMinutes"
     static let codexHeaderDetailPreference = "settings.codex.headerDetailPreference"
     static let codexLocalProxyEnabled = "settings.codex.localProxy.enabled"

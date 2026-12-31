@@ -15,7 +15,6 @@ struct DisplayControlsSection: View {
 
     var body: some View {
         let palette = MonitorPalette(
-            preference: settings.colorSchemePreference,
             colorScheme: colorScheme
         )
         let tint = palette.displayTint

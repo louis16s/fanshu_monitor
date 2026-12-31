@@ -21,12 +21,12 @@ NEW_APP_INSTALLED=0
 NEW_ZIP_INSTALLED=0
 
 usage() {
-  echo "usage: $0 [run|--debug|--logs|--telemetry|--verify]" >&2
+  echo "usage: $0 [run|--debug|--logs|--telemetry|--verify|--package]" >&2
 }
 
 validate_mode() {
   case "$MODE" in
-    run|--debug|debug|--logs|logs|--telemetry|telemetry|--verify|verify) ;;
+    run|--debug|debug|--logs|logs|--telemetry|telemetry|--verify|verify|--package) ;;
     *)
       usage
       exit 2
@@ -112,6 +112,24 @@ build_release() {
   local staged_app="$STAGING_DIR/$APP_NAME.app"
   local staged_zip="$STAGING_DIR/$APP_NAME.zip"
   local signing_identity="${FANSHU_SIGNING_IDENTITY:-}"
+  local development_identity=""
+  local pinned_identity
+  pinned_identity="$(git -C "$ROOT_DIR" config --local --get fanshu.signingIdentity 2>/dev/null || true)"
+  if [[ -z "$signing_identity" && -n "$pinned_identity" ]]; then
+    if ! security find-identity -v -p codesigning |
+      awk -v id="$pinned_identity" '$2==id && /"Apple Development:/ && !/CSSMERR/ {found=1} END {exit !found}'; then
+      echo "Pinned Apple Development certificate unavailable; refusing to switch signing identities." >&2
+      exit 1
+    fi
+    development_identity="$pinned_identity"
+    signing_identity="$pinned_identity"
+  fi
+  if [[ -z "$signing_identity" ]]; then
+    development_identity="$(security find-identity -v -p codesigning |
+      awk '/"Apple Development:/ && !/CSSMERR/ && length($2)==40 { id=$2; n++ }
+           END { if (n==1) print id }')"
+    signing_identity="$development_identity"
+  fi
   if [[ -z "$signing_identity" ]] &&
     security find-identity -p codesigning 2>/dev/null |
       awk -v identity="\"$LOCAL_CERTIFICATE\"" \
@@ -140,6 +158,19 @@ build_release() {
       --preserve-metadata=identifier,entitlements,flags "$staged_app"
   fi
   codesign --verify --deep --strict "$staged_app"
+  if [[ -n "$development_identity" ]]; then
+    # Drain codesign output: grep -q can close the pipe early and fail under pipefail.
+    codesign -dv "$staged_app" 2>&1 | grep -E '^TeamIdentifier=[A-Z0-9]{10}$' >/dev/null || {
+      echo "Missing Team ID for App Intents" >&2
+      exit 1
+    }
+    [[ -s "$staged_app/Contents/Resources/Metadata.appintents/extract.actionsdata" ]] || {
+      echo "Missing App Intents metadata" >&2
+      exit 1
+    }
+  else
+    echo "Custom or fallback signing; verify Team ID before using Shortcuts." >&2
+  fi
   if [[ "${signing_identity:--}" != "-" && -d "$APP_BUNDLE" && -f "$ZIP_PATH" ]] &&
     codesign --verify --deep --strict "$APP_BUNDLE"; then
     local staged_signature installed_signature
@@ -156,7 +187,14 @@ build_release() {
     ditto -c -k --sequesterRsrc --keepParent "$APP_NAME.app" "$APP_NAME.zip"
   )
 
-  stop_app
+  if [[ "$MODE" == --package ]]; then
+    if pgrep -f "$APP_EXECUTABLE" >/dev/null; then
+      echo "The output app is running; leaving it and the previous archive untouched." >&2
+      exit 1
+    fi
+  else
+    stop_app
+  fi
   if [[ -d "$APP_BUNDLE" ]]; then
     mv "$APP_BUNDLE" "$STAGING_DIR/previous.app"
     OLD_APP_STAGED=1
@@ -183,6 +221,9 @@ node "$ROOT_DIR/scripts/sync_version.js"
 build_release
 
 case "$MODE" in
+  --package)
+    echo "Packaged without launching: $ZIP_PATH"
+    ;;
   run)
     open_app
     ;;

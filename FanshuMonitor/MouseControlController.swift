@@ -89,6 +89,11 @@ final class MouseControlController: ObservableObject {
         buttonStatus = .disabled
     }
 
+    func refreshPresenceAfterWake() {
+        guard settings?.mouseControlEnabled == true else { return }
+        presenceMonitor.refresh()
+    }
+
     func refreshIfNeeded() {
         guard settings?.mouseControlEnabled == true else { return }
         if isMousePresent {

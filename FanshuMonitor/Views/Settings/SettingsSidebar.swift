@@ -6,6 +6,7 @@ enum SettingsRoute: Hashable {
     case mouse
     case module(MonitorKind)
     case displayModule
+    case f50
     case about
 }
 
@@ -42,6 +43,14 @@ struct SettingsSidebar: View {
 
                 Label(String(localized: "settings.sidebar.display"), systemImage: "display")
                     .tag(SettingsRoute.displayModule)
+                Label {
+                    Text("F50")
+                        .strikethrough(!settings.f50Enabled)
+                } icon: {
+                    Image(systemName: "antenna.radiowaves.left.and.right")
+                }
+                .foregroundStyle(settings.f50Enabled ? .primary : .secondary)
+                .tag(SettingsRoute.f50)
             }
 
             Section {

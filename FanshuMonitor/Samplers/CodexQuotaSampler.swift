@@ -59,8 +59,9 @@ actor CodexQuotaSampler {
     private let client: CodexUsageClient
     private let now: @Sendable () -> Date
     private let saveReport: @Sendable (CodexQuotaReport) -> Void
-    private var cachedModule: MonitorModule?
+    private let clearCache: @Sendable (String?) -> Void
     private var lastPresentedModule: MonitorModule?
+    private var loginRevision: String?
     private var lastObservedDate: Date?
     private var lastSuccessfulRefreshDate: Date?
     private var retryNotBefore: Date?
@@ -74,11 +75,42 @@ actor CodexQuotaSampler {
     init(
         client: CodexUsageClient = CodexUsageClient(),
         now: @escaping @Sendable () -> Date = Date.init,
-        saveReport: @escaping @Sendable (CodexQuotaReport) -> Void = { CodexQuotaCache.save($0) }
+        clearCache: @escaping @Sendable (String?) -> Void = { CodexQuotaCache.invalidate(matching: $0) },
+        saveReport: @escaping @Sendable (CodexQuotaReport) -> Void = { report in
+            guard CodexHome.revision() == report.loginRevision else { return }
+            // Disk snapshots are useful only if the next launch can verify them.
+            if report.loginRevision != nil { CodexQuotaCache.save(report) }
+            Task { @MainActor in
+                guard CodexHome.revision() == report.loginRevision else { return }
+                CodexRecoveryAlerts.shared.receive(report)
+            }
+        }
     ) {
         self.client = client
         self.now = now
+        self.clearCache = clearCache
         self.saveReport = saveReport
+    }
+
+    func refresh(
+        previous: MonitorModule?, force: Bool,
+        refreshInterval: TimeInterval, adaptiveRefreshInterval: TimeInterval
+    ) async -> CodexRefreshResult {
+        let module = await sample(
+            previous: previous, force: force,
+            refreshInterval: refreshInterval, adaptiveRefreshInterval: adaptiveRefreshInterval
+        )
+        // Capture all deadlines on the sampler actor in one pass, using the
+        // same successful sample time that determines cache freshness.
+        return CodexRefreshResult(
+            module: module,
+            lastSuccessfulRefreshDate: lastSuccessfulRefreshDate,
+            refreshInterval: effectiveRefreshInterval(
+                defaultInterval: refreshInterval, adaptiveInterval: adaptiveRefreshInterval
+            ),
+            scheduledResetRefreshDate: nextResetRefreshDate,
+            scheduledRetryRefreshDate: retryNotBefore
+        )
     }
 
     func sample(
@@ -87,6 +119,14 @@ actor CodexQuotaSampler {
         refreshInterval: TimeInterval = 300,
         adaptiveRefreshInterval: TimeInterval = 60
     ) async -> MonitorModule {
+        let revision = client.revision
+        if revision != loginRevision {
+            release()
+            loginRevision = revision
+        }
+        // The panel can still hold the last pre-logout value during a retry.
+        // Only use its snapshot to seed a newly created sampler.
+        let previous = lastPresentedModule ?? (previous?.context?.revision == revision ? previous : nil)
         let sampleDate = now()
         if let lastObservedDate, sampleDate < lastObservedDate {
             // Deadlines are wall-clock dates. Discard stale reservations after
@@ -116,11 +156,10 @@ actor CodexQuotaSampler {
             defaultInterval: refreshInterval,
             adaptiveInterval: adaptiveRefreshInterval
         )) {
-            return lastPresentedModule ?? cachedModule ?? previous ?? Self.placeholderModule
+            return previous ?? Self.placeholderModule
         }
 
         let refreshID = UUID()
-        let cachedModule = cachedModule ?? previous
         let client = client
         let task = Task { [weak self] in
             let result: Result<CodexQuotaReport, Error>
@@ -129,8 +168,8 @@ actor CodexQuotaSampler {
             } catch {
                 result = .failure(error)
             }
-            return await self?.commit(result, refreshID: refreshID, previous: cachedModule)
-                ?? cachedModule ?? Self.placeholderModule
+            return await self?.commit(result, refreshID: refreshID, previous: previous)
+                ?? Self.placeholderModule
         }
         inFlightRefresh = (refreshID, task)
         return await task.value
@@ -138,14 +177,26 @@ actor CodexQuotaSampler {
 
     private func commit(_ result: Result<CodexQuotaReport, Error>, refreshID: UUID, previous: MonitorModule?) -> MonitorModule {
         guard inFlightRefresh?.id == refreshID else { return lastPresentedModule ?? Self.placeholderModule }
+        guard loginRevision == client.revision else {
+            release()
+            return Self.placeholderModule
+        }
         var module: MonitorModule
         switch result {
-        case .success(let report):
+        case .success(var report):
+            report.loginRevision = loginRevision
             saveReport(report)
             module = Self.module(from: report)
-            module.samples = Array(((previous?.samples ?? []) + [module.value])
+            // A keychain-backed login may change accounts without a file event.
+            let sameAccount = previous?.context == module.context
+            if !sameAccount {
+                lastQuotaSnapshot = nil
+                adaptiveRefreshActive = false
+                unchangedRefreshCount = 0
+            }
+            let history = sameAccount ? previous?.samples ?? [] : []
+            module.samples = Array((history + [module.value])
                 .suffix(MonitorConstants.sparklineMaxPoints))
-            cachedModule = module
             lastSuccessfulRefreshDate = now()
             nextResetRefreshDate = CodexQuotaRefreshSchedule.nextRefreshDate(
                 resetDates: report.periods.compactMap(\.resetAt),
@@ -155,7 +206,18 @@ actor CodexQuotaSampler {
             consecutiveFailures = 0
             updateAdaptiveRefreshState(with: QuotaUsageSnapshot(report: report))
         case .failure(let error):
-            module = Self.fallbackModule(cachedModule: previous, errorDescription: error.localizedDescription)
+            let signedOut = (error as? CodexUsageError) == .notLoggedIn
+            if signedOut {
+                clearCache(loginRevision)
+                lastSuccessfulRefreshDate = nil
+                nextResetRefreshDate = nil
+                lastQuotaSnapshot = nil
+                adaptiveRefreshActive = false
+                unchangedRefreshCount = 0
+            }
+            let fallback = signedOut ? nil : previous
+            module = Self.fallbackModule(cachedModule: fallback, errorDescription: error.localizedDescription)
+            module.context = .init(revision: loginRevision, accountKey: fallback?.context?.accountKey)
             consecutiveFailures += 1
             retryNotBefore = now().addingTimeInterval(Self.retryDelay(
                 consecutiveFailures: consecutiveFailures
@@ -177,8 +239,8 @@ actor CodexQuotaSampler {
     func release() {
         inFlightRefresh?.task.cancel()
         inFlightRefresh = nil
-        cachedModule = nil
         lastPresentedModule = nil
+        loginRevision = nil
         lastObservedDate = nil
         lastSuccessfulRefreshDate = nil
         retryNotBefore = nil
@@ -305,6 +367,7 @@ actor CodexQuotaSampler {
 
         return MonitorModule(
             kind: .codex,
+            context: .init(revision: report.loginRevision, accountKey: report.accountKey),
             value: fiveHourRemainingValue,
             summary: planName,
             metrics: [
@@ -341,7 +404,7 @@ actor CodexQuotaSampler {
     }
 
     private static func normalizedPlanName(_ planType: String?) -> String {
-        guard let planType else { return "Free" }
+        guard let planType, !planType.isEmpty else { return "--" }
         switch planType.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
         case "free":
             return "Free"
@@ -372,166 +435,6 @@ nonisolated private func makeQuotaDateFormatter() -> DateFormatter {
     return formatter
 }
 
-nonisolated enum CodexUsageError: LocalizedError, Equatable {
-    case missingAuthFile(String)
-    case missingAccessToken
-    case invalidAuthFile
-    case invalidResponse(Int)
-    case networkTimedOut
-    case networkFailed(String)
-    case invalidPayload
-
-    var errorDescription: String? {
-        switch self {
-        case .missingAuthFile:
-            return "未登录 Codex"
-        case .missingAccessToken:
-            return "缺少访问令牌"
-        case .invalidAuthFile:
-            return "登录文件无效"
-        case .invalidResponse(let status):
-            return "接口返回 \(status)"
-        case .networkTimedOut:
-            return "连接超时"
-        case .networkFailed:
-            return "网络请求失败"
-        case .invalidPayload:
-            return "数据无法解析"
-        }
-    }
-}
-
-nonisolated struct CodexUsageClient: Sendable {
-    typealias Transport = @Sendable (URLRequest) async throws -> (Data, HTTPURLResponse)
-    static let requestTimeout: TimeInterval = 12
-    static let usageEndpoint = URL(string: "https://chatgpt.com/backend-api/wham/usage")!
-
-    var authFileURL: URL
-    var usageURL: URL
-    private let transport: Transport?
-    private let proxySettings: @Sendable () -> CodexUsageProxySettings
-    private let nowProvider: @Sendable () -> Date
-
-    init(
-        authFileURL: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex/auth.json"),
-        usageURL: URL = CodexUsageClient.usageEndpoint,
-        transport: Transport? = nil,
-        proxySettings: @escaping @Sendable () -> CodexUsageProxySettings = { CodexUsageProxySettings.load() },
-        now: @escaping @Sendable () -> Date = Date.init
-    ) {
-        self.authFileURL = authFileURL
-        self.usageURL = usageURL
-        self.transport = transport
-        self.proxySettings = proxySettings
-        nowProvider = now
-    }
-
-    func load() async throws -> CodexQuotaReport {
-        let credentials = try loadCredentials()
-        var request = URLRequest(url: usageURL)
-        request.httpMethod = "GET"
-        request.timeoutInterval = Self.requestTimeout
-        request.setValue("Bearer \(credentials.accessToken)", forHTTPHeaderField: "Authorization")
-        if let accountID = credentials.accountID, !accountID.isEmpty {
-            request.setValue(accountID, forHTTPHeaderField: "ChatGPT-Account-Id")
-        }
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue(AppVersion.userAgent, forHTTPHeaderField: "User-Agent")
-
-        let data: Data
-        let response: HTTPURLResponse
-        do {
-            (data, response) = try await send(request)
-        } catch let error as CodexUsageError {
-            throw error
-        } catch {
-            throw Self.mapTransportError(error)
-        }
-
-        guard response.statusCode == 200 else {
-            throw CodexUsageError.invalidResponse(response.statusCode)
-        }
-
-        return try Self.parseUsage(data, now: nowProvider())
-    }
-
-    private func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        if let transport {
-            return try await transport(request)
-        }
-
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.urlCache = nil
-        configuration.httpCookieStorage = nil
-        configuration.timeoutIntervalForRequest = Self.requestTimeout
-        configuration.timeoutIntervalForResource = Self.requestTimeout
-        configuration.waitsForConnectivity = false
-        configuration.connectionProxyDictionary = proxySettings().connectionProxyDictionary
-        let session = URLSession(configuration: configuration)
-        defer { session.finishTasksAndInvalidate() }
-        let (data, response) = try await session.data(for: request)
-        guard let httpResponse = response as? HTTPURLResponse else {
-            throw CodexUsageError.invalidResponse(-1)
-        }
-        return (data, httpResponse)
-    }
-
-    static func mapTransportError(_ error: Error) -> CodexUsageError {
-        if let urlError = error as? URLError, urlError.code == .timedOut {
-            return .networkTimedOut
-        }
-        return .networkFailed(error.localizedDescription)
-    }
-
-    static func parseUsage(_ data: Data, now: Date = Date()) throws -> CodexQuotaReport {
-        do {
-            let response = try JSONDecoder().decode(CodexUsageResponse.self, from: data)
-            let windows = [
-                (response.rateLimit?.primaryWindow, "5h", "5H"),
-                (response.rateLimit?.secondaryWindow, "week", "WEEK")
-            ]
-            var snapshots: [String: CodexQuotaSnapshot] = [:]
-            for (window, fallbackID, fallbackLabel) in windows {
-                guard let window else { continue }
-                let identity = window.periodIdentity(fallbackID: fallbackID, fallbackLabel: fallbackLabel)
-                snapshots[identity.id] = window.snapshot(id: identity.id, label: identity.label, now: now)
-            }
-            let periods = ["5h", "week"].compactMap { snapshots[$0] }
-
-            return CodexQuotaReport(
-                planType: response.planType,
-                periods: periods,
-                resetCredits: response.rateLimitResetCredits?.availableCount,
-                fetchedAt: now
-            )
-        } catch {
-            throw CodexUsageError.invalidPayload
-        }
-    }
-
-    private func loadCredentials() throws -> (accessToken: String, accountID: String?) {
-        guard FileManager.default.fileExists(atPath: authFileURL.path) else {
-            throw CodexUsageError.missingAuthFile(authFileURL.path)
-        }
-
-        do {
-            let data = try Data(contentsOf: authFileURL)
-            let auth = try JSONDecoder().decode(CodexAuth.self, from: data)
-            guard let credentials = auth.tokens,
-                  let token = credentials.accessToken, !token.isEmpty else {
-                throw CodexUsageError.missingAccessToken
-            }
-            return (token, credentials.accountID)
-        } catch let error as CodexUsageError {
-            throw error
-        } catch {
-            throw CodexUsageError.invalidAuthFile
-        }
-    }
-}
-
 nonisolated struct CodexUsageProxySettings: Sendable {
     let enabled: Bool
     let host: String
@@ -545,6 +448,59 @@ nonisolated struct CodexUsageProxySettings: Sendable {
             port: defaults.object(forKey: "settings.codex.localProxy.port") as? Int ?? 10808,
             type: defaults.string(forKey: "settings.codex.localProxy.type") ?? "socks5"
         )
+    }
+
+    // A menu bar app may not inherit the shell proxy. Honor only an explicit
+    // loopback HTTPS route and preserve existing proxy exclusions.
+    static func systemEnvironment(
+        inherited: [String: String] = ProcessInfo.processInfo.environment,
+        system: CFDictionary? = CFNetworkCopySystemProxySettings()?.takeRetainedValue()
+    ) -> [String: String] {
+        var environment = inherited
+        if let system, let url = URL(string: "https://chatgpt.com/"),
+           let entries = CFNetworkCopyProxiesForURL(url as CFURL, system).takeRetainedValue() as? [[String: Any]],
+           let first = entries.first,
+           let type = first[kCFProxyTypeKey as String] as? String,
+           [kCFProxyTypeHTTP as String, kCFProxyTypeHTTPS as String].contains(type),
+           let host = first[kCFProxyHostNameKey as String] as? String,
+           ["localhost", "127.0.0.1", "::1"].contains(host),
+           let port = first[kCFProxyPortNumberKey as String] as? Int, (1...65535).contains(port) {
+            let proxy = "http://\(host == "::1" ? "[::1]" : host):\(port)"
+            environment["HTTPS_PROXY"] = proxy
+            environment["https_proxy"] = proxy
+        }
+        var bypass = ["localhost", "127.0.0.1", "::1"]
+        for key in ["NO_PROXY", "no_proxy"] {
+            for entry in (inherited[key] ?? "").split(separator: ",") {
+                let value = entry.trimmingCharacters(in: .whitespaces)
+                if !value.isEmpty, !bypass.contains(value) { bypass.append(value) }
+            }
+        }
+        environment["NO_PROXY"] = bypass.joined(separator: ",")
+        environment["no_proxy"] = environment["NO_PROXY"]
+        return environment
+    }
+
+    func appServerEnvironment(
+        inherited: [String: String] = Self.systemEnvironment()
+    ) throws -> [String: String] {
+        guard enabled else { return inherited }
+        let host = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !host.isEmpty, (1...65535).contains(port), type == "socks5" || type == "http",
+              host.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+              host.rangeOfCharacter(from: CharacterSet(charactersIn: "@/\\?#%")) == nil else {
+            throw CodexUsageError.proxyConnectionFailed
+        }
+        let address = host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host
+        let scheme = type == "socks5" ? "socks5h" : "http"
+        let endpoint = "\(scheme)://\(address):\(port)"
+        guard let url = URL(string: endpoint), url.host != nil, url.port == port, url.user == nil else {
+            throw CodexUsageError.proxyConnectionFailed
+        }
+        var result = inherited
+        result["HTTPS_PROXY"] = endpoint
+        result["https_proxy"] = endpoint
+        return result
     }
 
     var connectionProxyDictionary: [AnyHashable: Any]? {
@@ -572,24 +528,25 @@ nonisolated struct CodexUsageProxySettings: Sendable {
 
 nonisolated enum CodexProxyValidator {
     static func validate(_ settings: CodexUsageProxySettings) async -> Bool {
-        guard let proxyDictionary = settings.connectionProxyDictionary else { return false }
+        guard (try? settings.appServerEnvironment(inherited: [:])) != nil,
+              let proxyDictionary = settings.connectionProxyDictionary else { return false }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.connectionProxyDictionary = proxyDictionary
         configuration.timeoutIntervalForRequest = 6
         configuration.timeoutIntervalForResource = 6
         configuration.waitsForConnectivity = false
 
-        var request = URLRequest(url: CodexUsageClient.usageEndpoint)
-        request.httpMethod = "GET"
+        guard let url = URL(string: "https://auth.openai.com/") else { return false }
+        var request = URLRequest(url: url)
+        request.httpMethod = "HEAD"
         request.timeoutInterval = 6
         request.setValue("application/json", forHTTPHeaderField: "Accept")
 
         let session = URLSession(configuration: configuration)
         defer { session.finishTasksAndInvalidate() }
         do {
-            let (_, response) = try await session.data(for: request)
-            guard let response = response as? HTTPURLResponse else { return false }
-            return (200..<500).contains(response.statusCode) && response.statusCode != 407
+            let (_, response) = try await MonitorHTTP.read(request, session: session, maxLength: 0)
+            return (200..<300).contains(response.statusCode) || [401, 403].contains(response.statusCode)
         } catch {
             return false
         }
@@ -597,6 +554,8 @@ nonisolated enum CodexProxyValidator {
 }
 
 nonisolated struct CodexQuotaReport: Codable, Equatable, Sendable {
+    var loginRevision: String? = nil
+    var accountKey: String? = nil
     var planType: String?
     var periods: [CodexQuotaSnapshot]
     var resetCredits: Int?
@@ -610,6 +569,7 @@ nonisolated struct CodexQuotaSnapshot: Codable, Equatable, Sendable {
     var limit: Double
     var usedPercent: Double
     var resetAt: Date?
+    var validForRecovery: Bool? = nil
 
     var remainingRatio: Double? {
         guard limit > 0 else { return nil }
@@ -620,18 +580,25 @@ nonisolated struct CodexQuotaSnapshot: Codable, Equatable, Sendable {
 nonisolated enum CodexQuotaCache {
     private static let key = "codex.quota.lastSuccessfulReport"
 
-    static func loadModule(defaults: UserDefaults = .standard) -> MonitorModule? {
-        guard let data = defaults.data(forKey: key),
-              let report = try? JSONDecoder().decode(CodexQuotaReport.self, from: data)
-        else {
-            return nil
-        }
+    static func invalidate(matching revision: String?, defaults: UserDefaults = .standard) {
+        guard let revision, load(defaults)?.loginRevision == revision else { return }
+        defaults.removeObject(forKey: key)
+    }
+
+    private static func load(_ defaults: UserDefaults) -> CodexQuotaReport? {
+        guard let data = defaults.data(forKey: key) else { return nil }
+        return try? JSONDecoder().decode(CodexQuotaReport.self, from: data)
+    }
+
+    static func loadModule(defaults: UserDefaults = .standard, revision: String?) -> MonitorModule? {
+        guard let revision, let report = load(defaults), report.loginRevision == revision else { return nil }
         return CodexQuotaSampler.module(from: report)
     }
 
     static func save(_ report: CodexQuotaReport, defaults: UserDefaults = .standard) {
-        if let cachedData = defaults.data(forKey: key),
-           let cachedReport = try? JSONDecoder().decode(CodexQuotaReport.self, from: cachedData),
+        if let cachedReport = load(defaults),
+           cachedReport.loginRevision == report.loginRevision,
+           cachedReport.accountKey == report.accountKey,
            cachedReport.planType == report.planType,
            cachedReport.periods == report.periods,
            cachedReport.resetCredits == report.resetCredits,
@@ -645,88 +612,5 @@ nonisolated enum CodexQuotaCache {
 
     private static func minuteBucket(_ date: Date) -> Int64 {
         Int64(floor(date.timeIntervalSince1970 / 60))
-    }
-}
-
-nonisolated private struct CodexAuth: Decodable {
-    var tokens: Tokens?
-
-    struct Tokens: Decodable {
-        var accessToken: String?
-        var accountID: String?
-
-        enum CodingKeys: String, CodingKey {
-            case accessToken = "access_token"
-            case accountID = "account_id"
-        }
-    }
-}
-
-nonisolated private struct CodexUsageResponse: Decodable {
-    var planType: String?
-    var rateLimit: RateLimit?
-    var rateLimitResetCredits: RateLimitResetCredits?
-
-    enum CodingKeys: String, CodingKey {
-        case planType = "plan_type"
-        case rateLimit = "rate_limit"
-        case rateLimitResetCredits = "rate_limit_reset_credits"
-    }
-
-    struct RateLimitResetCredits: Decodable {
-        var availableCount: Int?
-
-        enum CodingKeys: String, CodingKey {
-            case availableCount = "available_count"
-        }
-    }
-
-    struct RateLimit: Decodable {
-        var primaryWindow: Window?
-        var secondaryWindow: Window?
-
-        enum CodingKeys: String, CodingKey {
-            case primaryWindow = "primary_window"
-            case secondaryWindow = "secondary_window"
-        }
-    }
-
-    struct Window: Decodable {
-        var usedPercent: Double
-        var resetAt: Double?
-        var resetAfterSeconds: Double?
-        var limitWindowSeconds: Double?
-
-        enum CodingKeys: String, CodingKey {
-            case usedPercent = "used_percent"
-            case resetAt = "reset_at"
-            case resetAfterSeconds = "reset_after_seconds"
-            case limitWindowSeconds = "limit_window_seconds"
-        }
-
-        func periodIdentity(fallbackID: String, fallbackLabel: String) -> (id: String, label: String) {
-            guard let limitWindowSeconds else { return (fallbackID, fallbackLabel) }
-            return limitWindowSeconds <= 24 * 60 * 60
-                ? ("5h", "5H")
-                : ("week", "WEEK")
-        }
-
-        func snapshot(id: String, label: String, now: Date) -> CodexQuotaSnapshot {
-            let used = max(0, min(100, usedPercent))
-            let absoluteResetDate = resetAt.flatMap { timestamp in
-                timestamp.isFinite && timestamp > 0 ? Date(timeIntervalSince1970: timestamp) : nil
-            }
-            let relativeResetDate = resetAfterSeconds.flatMap { seconds in
-                seconds.isFinite && seconds >= 0 ? now.addingTimeInterval(seconds) : nil
-            }
-            return CodexQuotaSnapshot(
-                id: id,
-                label: label,
-                remaining: 100 - used,
-                limit: 100,
-                usedPercent: used,
-                resetAt: absoluteResetDate ?? relativeResetDate
-            )
-        }
     }
 }

@@ -1,10 +1,9 @@
-import ApplicationServices
-import Combine
 import SwiftUI
 
 struct ModuleSettingsView: View {
     let kind: MonitorKind
     @ObservedObject var settings: MonitorSettings
+    @Environment(\.locale) private var locale
 
     var body: some View {
         SettingsPage {
@@ -23,7 +22,7 @@ struct ModuleSettingsView: View {
                 if kind == .codex {
                     SettingsGroup("Codex") {
                         SettingsRow(
-                            title: String(localized: "settings.codex-header"),
+                            title: String(localized: "settings.header-value", locale: locale),
                             subtitle: String(localized: "settings.codex-header.subtitle")
                         ) {
                             Picker("", selection: $settings.codexHeaderDetailPreference) {
@@ -61,6 +60,13 @@ struct ModuleSettingsView: View {
                             }
                             .fixedSize()
                         }
+                        SettingsDivider()
+                        MonitorAlertSettingsRow(
+                            title: MonitorNotifications.text("codex.recovery.title", locale: locale),
+                            detail: MonitorNotifications.text("codex.recovery.detail", locale: locale),
+                            identifier: "settings.codex.recovery",
+                            enabled: $settings.codexRecoveryAlertsEnabled
+                        ) { settings.isVisible(.codex) }
                     }
 
                     CodexProxySettingsGroup(settings: settings)
@@ -95,10 +101,8 @@ struct ModuleSettingsView: View {
                             title: metric.title,
                             subtitle: metric.subtitle,
                             isSelected: isSelected,
-                            isEnabled: isLocked(metric) || settings.canEnableMetric(metric.id, for: kind),
-                            isLocked: isLocked(metric)
+                            isEnabled: settings.canEnableMetric(metric.id, for: kind)
                         ) {
-                            guard !isLocked(metric) else { return }
                             settings.setMetric(metric.id, enabled: !isSelected, for: kind)
                         }
 
@@ -149,10 +153,6 @@ struct ModuleSettingsView: View {
 
     private var displayedMetrics: [MetricSwitch] {
         kind.primarySettingsMetrics
-    }
-
-    private func isLocked(_ metric: MetricSwitch) -> Bool {
-        false
     }
 
     private var codexRefreshIntervalText: String {
@@ -300,7 +300,6 @@ private struct MetricSelectionRow: View {
     var subtitle: String? = nil
     let isSelected: Bool
     let isEnabled: Bool
-    var isLocked = false
     let action: () -> Void
 
     var body: some View {
@@ -328,7 +327,7 @@ private struct MetricSelectionRow: View {
                 Spacer(minLength: 16)
 
                 if isSelected {
-                    Text(isLocked ? "默认" : String(localized: "settings.visible"))
+                    Text("settings.visible")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

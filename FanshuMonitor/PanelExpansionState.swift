@@ -4,6 +4,7 @@ import Foundation
 enum PanelSectionID: Hashable, Sendable {
     case module(MonitorKind)
     case display
+    case f50
 
     fileprivate var storageID: String {
         switch self {
@@ -11,11 +12,13 @@ enum PanelSectionID: Hashable, Sendable {
             return "module.\(kind.rawValue)"
         case .display:
             return "display"
+        case .f50:
+            return "f50"
         }
     }
 
     fileprivate static let validStorageIDs = Set(
-        MonitorKind.allCases.map { "module.\($0.rawValue)" } + ["display"]
+        MonitorKind.allCases.map { "module.\($0.rawValue)" } + ["display", "f50"]
     )
 }
 

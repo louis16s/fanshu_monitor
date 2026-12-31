@@ -16,8 +16,13 @@ codesign --verify --deep --strict ../outputs/番薯Monitor.app
 ## Permissions And Local Data
 
 - Accessibility and Input Monitoring are used only for optional F1/F2 takeover and mouse button mapping.
-- The Codex quota module reads `~/.codex/auth.json` only when the module is enabled, then sends its access token to `https://chatgpt.com/backend-api/wham/usage` to retrieve quota data.
-- While the panel is open and the Codex module is visible, task progress reads conversation names from `~/.codex/session_index.jsonl`. For a small set of recent local `~/.codex/sessions` rollout files it searches backward in 1 MiB chunks, up to 16 MiB, only until the latest task boundary is found; after that it follows appended bytes only. This data stays on the Mac and is never uploaded by Fanshu Monitor.
+- Only the current CLI login is used. The monitor does not manage accounts, change the CLI home, or launch desktop windows. The desktop app may have its own login.
+- Quota queries use the installed [Codex App Server](https://developers.openai.com/codex/app-server/) on demand over stdio. They call `account/rateLimits/read` and, if needed, `account/read` with `refreshToken: false`. The CLI handles credentials. The monitor observes login file metadata and change events, not token contents. The optional quota proxy applies to this subprocess only.
+- Replies are size- and time-bounded. Raw replies, account IDs and CLI diagnostics are not logged. A truncated hash distinguishes quota histories and recovery alerts. Notifications identify the quota window, not the account.
+- F50 is off by default. The app checks the primary route and reported device model before showing the panel. UFI-TOOLS requests to `http://192.168.0.1:2333` are read-only and do not follow redirects. **HTTP is unencrypted.** The ATS exception is scoped to the device IP. Use only on a trusted LAN; a route and model check cannot authenticate a device.
+- Saving a password is opt-in after successful sign-in. A local, non-synchronizing Keychain item is scoped to a digest of the network service, interface and network signature. Preferences contain an opt-in flag keyed by that digest, not the password. Reconnection checks the current network again after Keychain lookup. A rejected credential disables automatic retries. Forgetting a password removes only the current network’s item. Switching networks, sleeping or disabling F50 ends the live session.
+- With F50 alerts enabled and authorized, the closed panel still checks the local limit and usage once a minute. Preferences store the selected metrics and the last notified period and cap, not a history of device readings. Notifications include usage and the configured cap; macOS notification preview settings apply.
+- Only while the panel, Codex module and task metric are visible, task progress reads the session index and recent local rollouts in the current CLI home, excluding spawned workers. Large files are searched backward in 256 KiB chunks up to 16 MiB. Task data stays on the Mac.
 - DDC, SMC, IOKit, and Logitech HID++ integrations access local hardware only.
 
 ## Reporting A Vulnerability

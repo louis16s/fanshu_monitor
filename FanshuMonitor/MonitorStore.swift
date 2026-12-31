@@ -17,6 +17,12 @@ final class MonitorStore: ObservableObject {
         loadLevel: .idle
     )
     @Published var isPanelVisible = false
+    @Published private(set) var unloadHiddenPanel = false
+    private var panelReleaseTask: Task<Void, Never>?
+    private var pressureSource: DispatchSourceMemoryPressure?
+    private var taskReader: CodexTaskProgressReader?
+    private var codexLoginObserver: CodexLoginObserver?
+    @Published private(set) var f50: F50Monitor?
     let panelExpansionState: PanelExpansionState
     let displayController = DisplayControlController()
     private var brightnessKeyEventTap: BrightnessKeyEventTap?
@@ -30,7 +36,7 @@ final class MonitorStore: ObservableObject {
     private var timerCancellable: AnyCancellable?
     private var foregroundCPUTimerCancellable: AnyCancellable?
     private var animationTimerCancellable: AnyCancellable?
-    private let samplingCoordinator = SamplingCoordinator()
+    private let samplingCoordinator: SamplingCoordinator
     private var samplingTasks: [MonitorKind: Task<Void, Never>] = [:]
     private var samplerResidencyTask: Task<Void, Never>?
     private var samplerResidencyRequestID: UInt64 = 0
@@ -40,26 +46,33 @@ final class MonitorStore: ObservableObject {
     private var codexTaskProgressTask: Task<Void, Never>?
     private var codexTaskProgressTimerCancellable: AnyCancellable?
     private var codexTaskProgressGeneration = 0
-    private let codexTaskProgressLoader: @Sendable () async -> [CodexTaskProgress]
+    private let codexTaskProgressLoader: (@Sendable () async -> [CodexTaskProgress])?
     private var cancellables: Set<AnyCancellable> = []
     private var menuBarTargetComputeLoad = 0.0
-    private var lastMenuBarIconKey = ""
+    private var festival: FestivalIcon = .classic
+    private struct IconKey: Equatable {
+        let load: Int
+        let frame: Int
+        let dark: Bool
+        let level: MenuBarComputeLoadLevel
+        let festival: FestivalIcon
+    }
+    private var lastMenuBarIconKey: IconKey?
     private var terminationSignalSource: DispatchSourceSignal?
     private var lastEnabledMetricsSnapshot: [MonitorKind: Set<MetricID>] = [:]
 
     init(
         settings: MonitorSettings? = nil,
+        samplingCoordinator: SamplingCoordinator = SamplingCoordinator(),
         codexTaskProgressLoader: (@Sendable () async -> [CodexTaskProgress])? = nil
     ) {
-        let taskProgressReader = CodexTaskProgressReader()
-        self.codexTaskProgressLoader = codexTaskProgressLoader ?? {
-            await taskProgressReader.load()
-        }
+        self.samplingCoordinator = samplingCoordinator
+        self.codexTaskProgressLoader = codexTaskProgressLoader
         let settings = settings ?? MonitorSettings()
         let initialModules = MonitorKind.allCases.map { kind in
             if kind == .codex,
                settings.isVisible(.codex),
-               let cachedModule = CodexQuotaCache.loadModule() {
+               let cachedModule = CodexQuotaCache.loadModule(defaults: settings.defaults, revision: CodexHome.revision()) {
                 return cachedModule
             }
             return MonitorModule.placeholder(kind: kind)
@@ -70,6 +83,25 @@ final class MonitorStore: ObservableObject {
         refreshSchedule.setInterval(settings.codexRefreshIntervalMinutes * 60, for: .codex)
         allModules = initialModules
         modules = initialModules.filter { settings.isVisible($0.kind) }
+        settings.$f50Enabled.removeDuplicates().sink { [weak self] enabled in
+            guard let self else { return }
+            if enabled {
+                let monitor = F50Monitor(alerts: F50LimitAlerts(defaults: self.settings.defaults),
+                                         defaults: self.settings.defaults)
+                self.f50 = monitor
+                if !AppRuntime.isRunningTests { monitor.startDiscovery() }
+                self.configureF50()
+            } else if let current = self.f50 {
+                current.stop()
+                self.f50 = nil
+            }
+        }.store(in: &cancellables)
+        settings.$f50Metrics
+            .combineLatest(settings.$f50LimitAlertsEnabled, settings.$f50HeaderPreference)
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.configureF50() }
+            .store(in: &cancellables)
         guard !AppRuntime.isRunningTests else {
             return
         }
@@ -78,11 +110,9 @@ final class MonitorStore: ObservableObject {
                 await updateChecker.checkAutomaticallyIfNeeded(enabled: true)
             }
         }
-        let initialSamplingKinds = MonitorSamplingPolicy.activeKinds(
-            visibleKinds: settings.visibleKinds,
-            panelVisible: false,
-            ringSource: settings.ringSource
-        )
+        festival = settings.festivalIcon.resolved(at: Date())
+        let initialSamplingKinds = activeSamplingKinds
+        observeCodexLogin(whileActive: initialSamplingKinds.contains(.codex))
         samplerResidencyRequestID &+= 1
         let initialResidencyRequestID = samplerResidencyRequestID
         Task { [samplingCoordinator] in
@@ -95,8 +125,7 @@ final class MonitorStore: ObservableObject {
         if MonitorSamplingPolicy.shouldCheckCodexAtStartup(visibleKinds: settings.visibleKinds) {
             refreshCodexUsage(force: true)
         }
-        updateMenuBarTargetComputeLoadIfNeeded(force: true)
-        updateMenuBarIcon(force: true)
+        refreshMenuBarLoad()
         refreshSchedule.markRefreshed(settings.visibleKinds, at: Date())
         displayController.settings = settings
         brightnessKeyEventTap = BrightnessKeyEventTap(settings: settings, displayController: displayController)
@@ -135,6 +164,7 @@ final class MonitorStore: ObservableObject {
             .dropFirst()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
+                self?.configureF50()
                 self?.configureDisplayControlServices()
             }
             .store(in: &cancellables)
@@ -145,6 +175,16 @@ final class MonitorStore: ObservableObject {
             .sink { [weak self] _ in
                 guard let self else { return }
                 self.displayController.settings = self.settings
+            }
+            .store(in: &cancellables)
+        settings.$codexRecoveryAlertsEnabled
+            .removeDuplicates()
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] enabled in
+                guard let self else { return }
+                self.syncSamplerResidency()
+                if enabled { self.refreshCodexUsage(force: true) }
             }
             .store(in: &cancellables)
         settings.$codexRefreshIntervalMinutes
@@ -182,6 +222,24 @@ final class MonitorStore: ObservableObject {
                 self?.configureCodexTaskProgressMonitoring()
             }
             .store(in: &cancellables)
+        let calendarEvents = Publishers.Merge3(
+            NotificationCenter.default.publisher(for: .NSCalendarDayChanged),
+            NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange),
+            NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)
+        )
+        settings.$festivalIcon.removeDuplicates()
+            .combineLatest(calendarEvents.map { _ in () }.prepend(()))
+            .receive(on: RunLoop.main)
+            .sink { [weak self] choice, _ in
+                guard let self else { return }
+                let next = choice.resolved(at: Date())
+                guard next != self.festival else { return }
+                self.festival = next
+                self.configureIconAnimation()
+                self.updateMenuBarIcon(force: true)
+            }
+            .store(in: &cancellables)
+
         settings.$ringSource
             .removeDuplicates()
             .dropFirst()
@@ -236,6 +294,7 @@ final class MonitorStore: ObservableObject {
         NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
             .sink { [weak self] _ in
                 self?.refreshInputServicesAfterActivation()
+                self?.f50?.refreshNotificationAccess()
             }
             .store(in: &cancellables)
         NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)
@@ -243,6 +302,28 @@ final class MonitorStore: ObservableObject {
                 self?.prepareForTermination()
             }
             .store(in: &cancellables)
+        NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.mouseController.refreshPresenceAfterWake() }
+            .store(in: &cancellables)
+        NSApp.publisher(for: \.effectiveAppearance)
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.updateMenuBarIcon(force: true) }
+            .store(in: &cancellables)
+        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+        source.setEventHandler { [weak self] in
+            self?.releaseHiddenResources()
+        }
+        pressureSource = source
+        source.resume()
+        configureIconAnimation()
+    }
+
+    private func configureIconAnimation() {
+        animationTimerCancellable?.cancel()
+        animationTimerCancellable = nil
+        guard festival == .classic else { return }
         animationTimerCancellable = Timer.publish(
             every: MonitorConstants.animationInterval,
             tolerance: MonitorConstants.animationInterval * 0.1,
@@ -256,6 +337,8 @@ final class MonitorStore: ObservableObject {
     }
 
     deinit {
+        pressureSource?.cancel()
+        panelReleaseTask?.cancel()
         samplingTasks.values.forEach { $0.cancel() }
         samplingTasks.removeAll()
         samplerResidencyTask?.cancel()
@@ -283,6 +366,8 @@ final class MonitorStore: ObservableObject {
     }
 
     private func prepareForTermination() {
+        f50?.stop()
+        mouseController.tearDown()
         lockScreenController.prepareForTermination()
         displayController.prepareForTermination()
     }
@@ -424,7 +509,7 @@ final class MonitorStore: ObservableObject {
         let previousLoad = combinedComputeLoad
         allModules = mergedModules
         modules = visibleModules(from: allModules)
-        if abs(previousLoad - combinedComputeLoad) >= 0.01 {
+        if abs(previousLoad - combinedComputeLoad) >= 0.01 || lastMenuBarIconKey?.level != haloRingLoadLevel {
             refreshMenuBarLoad(forceIcon: false)
         }
     }
@@ -504,21 +589,32 @@ final class MonitorStore: ObservableObject {
         let darkMode = NSApp.effectiveAppearance.isDark
         let loadBucket = Int(displayedComputeLoad.rounded())
         let level = haloRingLoadLevel
-        let key = "\(loadBucket)-\(menuBarFrame)-\(darkMode)-\(level)"
+        let frame = festival == .classic ? menuBarFrame : 0
+        let key = IconKey(load: loadBucket, frame: frame, dark: darkMode, level: level, festival: festival)
         guard force || key != lastMenuBarIconKey else {
             return
         }
         lastMenuBarIconKey = key
         menuBarIconImage = MenuBarComputeRingIcon.image(
             load: displayedComputeLoad,
-            frame: menuBarFrame,
+            frame: frame,
             darkMode: darkMode,
-            loadLevel: level
+            loadLevel: level,
+            festival: festival
         )
     }
 
     private func visibleModules(from modules: [MonitorModule]) -> [MonitorModule] {
         modules.filter { settings.isVisible($0.kind) }
+    }
+
+    private func configureF50() {
+        f50?.configure(
+            visible: isPanelVisible,
+            metrics: panelExpansionState.isExpanded(.f50) ? settings.f50Metrics : [],
+            notify: settings.f50LimitAlertsEnabled,
+            header: settings.f50HeaderPreference
+        )
     }
 
     func setPanelVisible(_ isVisible: Bool) {
@@ -531,7 +627,11 @@ final class MonitorStore: ObservableObject {
 
     private func panelDidAppear() {
         guard !isPanelVisible else { return }
+        panelReleaseTask?.cancel()
+        panelReleaseTask = nil
+        if unloadHiddenPanel { unloadHiddenPanel = false }
         isPanelVisible = true
+        configureF50()
         cancelSamplingTask(keeping: MonitorSamplingPolicy.panelTransitionCarryover(visibleKinds: settings.visibleKinds))
         configureDisplayControlServices()
         syncSamplerResidency()
@@ -549,6 +649,12 @@ final class MonitorStore: ObservableObject {
     private func panelDidDisappear() {
         guard isPanelVisible else { return }
         isPanelVisible = false
+        configureF50()
+        panelReleaseTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(30)) } catch { return }
+            guard !Task.isCancelled else { return }
+            self?.releaseHiddenResources()
+        }
         cancelSamplingTask(keeping: MonitorSamplingPolicy.panelTransitionCarryover(visibleKinds: settings.visibleKinds))
         configureDisplayControlServices()
         syncSamplerResidency()
@@ -556,16 +662,26 @@ final class MonitorStore: ObservableObject {
         configureCodexTaskProgressMonitoring()
     }
 
+    func releaseHiddenResources() {
+        guard !isPanelVisible, !unloadHiddenPanel else { return }
+        panelReleaseTask?.cancel()
+        panelReleaseTask = nil
+        unloadHiddenPanel = true
+        if let taskReader { Task { await taskReader.trimIdleCache() } }
+    }
+
     private var activeSamplingKinds: Set<MonitorKind> {
         MonitorSamplingPolicy.activeKinds(
             visibleKinds: settings.visibleKinds,
             panelVisible: isPanelVisible,
-            ringSource: settings.ringSource
+            ringSource: settings.ringSource,
+            codexAlerts: settings.codexRecoveryAlertsEnabled
         )
     }
 
     private func syncSamplerResidency() {
         let activeKinds = activeSamplingKinds
+        observeCodexLogin(whileActive: activeKinds.contains(.codex))
         if !activeKinds.contains(.codex) {
             codexResetRefreshTask?.cancel()
             codexResetRefreshTask = nil
@@ -605,8 +721,26 @@ final class MonitorStore: ObservableObject {
         }
     }
 
+    private func observeCodexLogin(whileActive active: Bool) {
+        guard active else { codexLoginObserver = nil; return }
+        guard codexLoginObserver == nil else { return }
+        codexLoginObserver = CodexLoginObserver { [weak self] revision in
+            guard let self, self.activeSamplingKinds.contains(.codex),
+                  self.allModules.first(where: { $0.kind == .codex })?.context?.revision != revision else { return }
+            self.refreshCodexUsage(force: true)
+        }
+    }
+
     private func refreshCodexUsage(force: Bool) {
         guard settings.isVisible(.codex) else { return }
+        let revision = CodexHome.revision()
+        if allModules.first(where: { $0.kind == .codex })?.context?.revision != revision {
+            codexRetryRefreshTask?.cancel()
+            codexResetRefreshTask?.cancel()
+            var pending = MonitorModule.placeholder(kind: .codex)
+            pending.context = .init(revision: revision, accountKey: nil)
+            mergeSampledModule(pending)
+        }
         refreshSchedule.markRefreshed([MonitorKind.codex], at: Date())
         let previous = allModules.first { $0.kind == .codex }
         let refreshInterval = settings.codexRefreshIntervalMinutes * 60
@@ -625,7 +759,11 @@ final class MonitorStore: ObservableObject {
             else {
                 return
             }
-            self.refreshSchedule.setInterval(result.refreshInterval, for: .codex)
+            guard revision == CodexHome.revision() else {
+                self.refreshCodexUsage(force: true)
+                return
+            }
+            self.refreshSchedule.applyCodexRefresh(result)
             self.mergeSampledModule(result.module)
             self.scheduleCodexResetRefresh(at: result.scheduledResetRefreshDate)
             self.scheduleCodexRetryRefresh(at: result.scheduledRetryRefreshDate)
@@ -682,12 +820,12 @@ final class MonitorStore: ObservableObject {
         codexTaskProgressTimerCancellable = nil
         codexTaskProgressTask?.cancel()
         codexTaskProgressTask = nil
-
         guard shouldMonitor else {
             clearCodexTaskProgress()
             return
         }
-        refreshCodexTaskProgress()
+        if taskReader == nil { taskReader = CodexTaskProgressReader() }
+        refreshCodexTaskProgress(refreshDiscovery: true)
         codexTaskProgressTimerCancellable = Timer.publish(
             every: 2,
             tolerance: 0.4,
@@ -700,17 +838,22 @@ final class MonitorStore: ObservableObject {
         }
     }
 
-    func refreshCodexTaskProgress() {
+    func refreshCodexTaskProgress(refreshDiscovery: Bool = false) {
         guard isPanelVisible,
               settings.isVisible(.codex),
               settings.isMetricEnabled(.activeTasks, for: .codex),
+              let taskReader,
               codexTaskProgressTask == nil else {
             return
         }
         let generation = codexTaskProgressGeneration
-        codexTaskProgressTask = Task { [weak self] in
-            guard let loader = self?.codexTaskProgressLoader else { return }
-            let tasks = await loader()
+        codexTaskProgressTask = Task { [weak self, codexTaskProgressLoader] in
+            let tasks: [CodexTaskProgress]
+            if let codexTaskProgressLoader {
+                tasks = await codexTaskProgressLoader()
+            } else {
+                tasks = await taskReader.load(refreshDiscovery: refreshDiscovery)
+            }
             guard let self else { return }
             guard generation == self.codexTaskProgressGeneration else { return }
             self.codexTaskProgressTask = nil

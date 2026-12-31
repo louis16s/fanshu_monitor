@@ -83,7 +83,24 @@ nonisolated struct BatteryPowerFlowPresentation: Equatable, Sendable {
 }
 
 nonisolated enum PowerFlowAnimationPolicy {
+    static let inputColor = NSColor.systemBlue
     static let cycleDuration: TimeInterval = 1.15
+    static let pitch: CGFloat = 24
+
+    // Phase zero is the junction, not the start of each independent stroke.
+    static func incomingPhase(_ path: CGPath) -> CGFloat {
+        var previous = CGPoint.zero
+        var length: CGFloat = 0
+        path.flattened(threshold: 0.01).applyWithBlock { element in
+            guard element.pointee.type != .closeSubpath else { return }
+            let point = element.pointee.points[0]
+            if element.pointee.type == .addLineToPoint {
+                length += hypot(point.x - previous.x, point.y - previous.y)
+            }
+            previous = point
+        }
+        return -length.truncatingRemainder(dividingBy: pitch)
+    }
 
     static func endpointY(height: Double) -> (system: Double, battery: Double) {
         (height * 0.75, height * 0.25)
@@ -100,7 +117,6 @@ nonisolated enum PowerFlowAnimationPolicy {
 
 struct BatteryPowerFlowRow: View {
     let metrics: [MonitorMetric]
-    let batteryTint: Color
     let isConnectedToPower: Bool
     let isActive: Bool
     let theme: MonitorPanelTheme
@@ -133,11 +149,11 @@ struct BatteryPowerFlowRow: View {
                             ? formatted(presentation.adapterInputWatts)
                             : formatted(presentation.batteryMagnitude),
                         symbol: presentation.isConnectedToPower ? "powerplug.fill" : "battery.75percent",
-                        color: presentation.isConnectedToPower ? .cyan : batteryTint
+                        color: presentation.isConnectedToPower ? Color(nsColor: PowerFlowAnimationPolicy.inputColor) : .orange
                     )
                     if presentation.route == .assist {
                         flowNode(title: presentation.batteryTitle, value: formatted(presentation.batteryMagnitude),
-                                 symbol: "battery.75percent", color: batteryTint)
+                                 symbol: "battery.75percent", color: .orange)
                     }
                 }
                 .frame(width: 62)
@@ -163,7 +179,7 @@ struct BatteryPowerFlowRow: View {
                             title: presentation.batteryTitle,
                             value: formatted(presentation.batteryMagnitude),
                             symbol: presentation.batteryIsCharging ? "battery.100percent.bolt" : "battery.75percent",
-                            color: batteryTint
+                            color: presentation.batteryIsCharging ? .green : .secondary
                         )
                         .opacity(presentation.batteryIsCharging || presentation.batteryIsSupplying ? 1 : 0.65)
                     }
@@ -244,14 +260,18 @@ private final class PowerFlowLayerView: NSView {
     private final class Branch {
         let track = CAShapeLayer()
         let pulse = CAShapeLayer()
+        private var incomingPath: CGPath?
 
         func attach(to parent: CALayer) {
             for shape in [track, pulse] {
                 shape.fillColor = nil
-                shape.lineCap = .round
+                shape.lineCap = .butt
                 parent.addSublayer(shape)
             }
-            pulse.lineDashPattern = [7, 17]
+            pulse.lineDashPattern = [7, NSNumber(value: Double(PowerFlowAnimationPolicy.pitch - 7))]
+            pulse.zPosition = 2
+            pulse.lineCap = .round
+            pulse.masksToBounds = true
         }
 
         func hide() {
@@ -260,27 +280,45 @@ private final class PowerFlowLayerView: NSView {
             pulse.removeAnimation(forKey: "flow")
         }
 
-        func draw(_ path: CGPath, color: NSColor, fraction: Double, moving: Bool) {
+        func draw(_ path: CGPath, color: NSColor, fraction: Double, moving: Bool, incoming: Bool = false) {
             let active = fraction > 0
+            track.zPosition = active ? 1 : 0
             track.isHidden = false
             track.path = path
             track.lineWidth = active ? 1.4 + 2.6 * fraction : 1.2
-            track.strokeColor = active ? color.withAlphaComponent(moving ? 0.32 : 0.78).cgColor
+            track.strokeColor = active ? color.withAlphaComponent(moving ? 0.58 : 0.78).cgColor
                 : NSColor.systemGray.withAlphaComponent(0.35).cgColor
             pulse.isHidden = !moving || !active
             guard !pulse.isHidden else {
                 pulse.removeAnimation(forKey: "flow")
                 return
             }
+            // Clip only the ends of the branch, preserving rounded moving dashes.
+            let clip = path.boundingBoxOfPath.insetBy(dx: 0, dy: -3)
+            pulse.bounds = clip
+            pulse.position = CGPoint(x: clip.midX, y: clip.midY)
             pulse.path = path
+            if incoming {
+                if incomingPath != path {
+                    pulse.lineDashPhase = PowerFlowAnimationPolicy.incomingPhase(path)
+                    incomingPath = path
+                }
+            } else {
+                incomingPath = nil
+                pulse.lineDashPhase = 0
+            }
             pulse.lineWidth = track.lineWidth
             pulse.strokeColor = color.cgColor
             guard pulse.animation(forKey: "flow") == nil else { return }
             // Advance by two full dash periods so the loop has no visible seam.
             let animation = CABasicAnimation(keyPath: "lineDashPhase")
             animation.fromValue = 0
-            animation.toValue = -48
+            animation.toValue = -2 * PowerFlowAnimationPolicy.pitch
+            animation.isAdditive = true
             animation.duration = PowerFlowAnimationPolicy.cycleDuration
+            // Rejoining branches follow the same clock even after a zero-watt pause.
+            let now = CACurrentMediaTime()
+            animation.beginTime = pulse.convertTime(now - now.truncatingRemainder(dividingBy: animation.duration), from: nil)
             animation.repeatCount = .infinity
             animation.timingFunction = CAMediaTimingFunction(name: .linear)
             pulse.add(animation, forKey: "flow")
@@ -342,7 +380,8 @@ private final class PowerFlowLayerView: NSView {
         switch p.route {
         case .split:
             let joint = CGPoint(x: bounds.width * 0.35, y: bounds.midY)
-            input.draw(linePath(from: left, to: joint), color: .systemCyan, fraction: p.inputFraction, moving: shouldAnimate)
+            input.draw(linePath(from: left, to: joint), color: PowerFlowAnimationPolicy.inputColor,
+                       fraction: p.inputFraction, moving: shouldAnimate, incoming: true)
             system.draw(curvePath(from: joint, to: CGPoint(x: right.x, y: y.system)),
                         color: tint, fraction: p.systemFraction, moving: shouldAnimate)
             battery.draw(curvePath(from: joint, to: CGPoint(x: right.x, y: y.battery)),
@@ -350,9 +389,9 @@ private final class PowerFlowLayerView: NSView {
         case .assist:
             let joint = CGPoint(x: bounds.width * 0.65, y: bounds.midY)
             input.draw(curvePath(from: CGPoint(x: left.x, y: y.system), to: joint),
-                       color: .systemCyan, fraction: p.inputFraction, moving: shouldAnimate)
+                       color: PowerFlowAnimationPolicy.inputColor, fraction: p.inputFraction, moving: shouldAnimate, incoming: true)
             battery.draw(curvePath(from: CGPoint(x: left.x, y: y.battery), to: joint),
-                         color: .systemOrange, fraction: p.batteryFraction, moving: shouldAnimate)
+                         color: .systemOrange, fraction: p.batteryFraction, moving: shouldAnimate, incoming: true)
             system.draw(linePath(from: joint, to: right), color: tint, fraction: p.systemFraction, moving: shouldAnimate)
         case .battery:
             input.hide()

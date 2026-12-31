@@ -208,8 +208,13 @@ nonisolated extension MonitorKind {
 }
 
 nonisolated struct MonitorModule: Equatable, Identifiable, Sendable {
+    struct Source: Equatable, Sendable {
+        let revision: String?
+        let accountKey: String?
+    }
+
     let kind: MonitorKind
-    var context: String? = nil
+    var context: Source? = nil
     var value: Double
     var summary: String
     var metrics: [MonitorMetric]

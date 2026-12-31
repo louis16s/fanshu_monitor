@@ -5,15 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#07171d">
   <title>Fanshu Monitor - Your Mac, in one place</title>
-  <meta name="description" content="Fanshu Monitor brings system monitoring, external display control, scheduled locking, mouse tools, and Codex usage to the macOS menu bar. Verified on macOS 27.0.">
+  <meta name="description" content="A Mac menu bar monitor for system load, displays, scheduled locking, Codex limits and F50 signal and data usage. For Apple Silicon and macOS 26+.">
   <meta property="og:title" content="Fanshu Monitor">
-  <meta property="og:description" content="System health, display brightness, scheduled locking, mouse tools, and Codex usage in one quiet menu bar panel.">
+  <meta property="og:description" content="System load, Codex limits, F50 signal, external displays and scheduled locking in your menu bar.">
   <meta property="og:type" content="website">
-  <meta property="og:image" content="../images/site-preview.png">
+  <meta property="og:image" content="https://louis16s.github.io/fanshu_monitor/images/site-preview.en.png">
   <link rel="icon" type="image/png" href="../images/icon-128.png" sizes="128x128">
   <link rel="apple-touch-icon" href="../apple-touch-icon.png">
   <script>try{const t=localStorage.getItem("fanshu-theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}</script>
-  <link rel="stylesheet" href="../assets/site.css">
+  <link rel="stylesheet" href="../assets/site.css?v=0.3.7">
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -22,9 +22,9 @@
     "applicationCategory": "UtilitiesApplication",
     "operatingSystem": "macOS 26+",
     "processorRequirements": "Apple Silicon",
-    "softwareVersion": "0.3.6",
+    "softwareVersion": "0.3.7",
     "url": "https://louis16s.github.io/fanshu_monitor/",
-    "releaseNotes": "https://github.com/louis16s/fanshu_monitor/blob/main/docs/RELEASE_NOTES.md",
+    "releaseNotes": "https://github.com/louis16s/fanshu_monitor/releases/tag/v0.3.7",
     "description": "A menu bar system monitor, external display controller, and scheduled lock utility for macOS",
     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
   }
@@ -45,42 +45,103 @@
 
   <main id="top">
     <section class="hero" aria-labelledby="hero-title">
-      <div class="hero-scene" aria-hidden="true"><div class="desktop-menubar"><span>●</span><span>Fanshu Monitor</span><span class="desktop-time">9:41</span></div><div class="desktop-horizon"></div></div>
+      <div class="hero-scene" aria-hidden="true"><div class="desktop-horizon"></div></div>
       <div class="hero-copy">
-        <img class="hero-logo" src="../images/icon-128.png" alt="Fanshu Monitor icon">
-        <h1 id="hero-title">Your Mac<br>in one place</h1>
-        <p>System health, external brightness, scheduled locking, mouse tools, and Codex usage in one quiet menu bar panel.</p>
-        <p>v0.3.6 shows how the adapter and battery share the load with a new power flow animation.</p>
-        <div class="hero-actions"><a class="button primary" href="https://github.com/louis16s/fanshu_monitor/releases" target="_blank" rel="noopener">v0.3.6 Notes &amp; Source</a><a class="button quiet" href="https://github.com/louis16s/fanshu_monitor" target="_blank" rel="noopener">View on GitHub</a></div>
-        <span class="requirement">Apple Silicon · macOS 26+ · macOS 27 verified</span>
+        <img class="hero-logo" src="../images/icon-128.png" alt="">
+        <h1 id="hero-title">Fanshu Monitor</h1>
+        <p>See system load, power flow and Codex limits in your Mac menu bar. Control the display under your pointer.</p>
+        <a class="release-highlight" href="#f50"><b>v0.3.7</b> F50 data and signal bars <span aria-hidden="true">↓</span></a>
+        <div class="hero-actions">
+          <a class="button primary" href="https://github.com/louis16s/fanshu_monitor/releases/tag/v0.3.7" target="_blank" rel="noopener">Release &amp; source</a>
+          <a class="button quiet" href="https://github.com/louis16s/fanshu_monitor" target="_blank" rel="noopener">GitHub</a>
+        </div>
+        <span class="requirement">Apple Silicon · macOS 26+</span>
       </div>
 
-      <div class="hero-product" aria-label="Interactive Fanshu Monitor panel">
+      <div class="hero-product" aria-label="Fanshu Monitor panel preview">
         <div class="app-panel" data-live-panel>
-          <div class="panel-topbar"><span class="live-dot"></span><strong>Fanshu Monitor · v0.3.6</strong><span class="panel-spacer"></span><span class="panel-mouse-status" aria-label="Mouse battery 95%"><i></i><b>95%</b></span><span class="panel-lock-icon" aria-label="Lock settings"><i></i></span><span>⚙︎</span><span>⏻</span><time>9:41</time></div>
-          <div class="monitor-module cpu-module"><div class="module-title"><span class="module-icon">▣</span><strong>CPU: <span data-live-value="cpu">14</span>%</strong><span class="sparkline orange"></span></div><div class="module-data"><span>System <b>7%</b></span><span>User <b>7%</b></span><span>Idle <b>86%</b></span><span>Temp <b>48°C</b></span></div></div>
-          <div class="monitor-module memory-module"><div class="module-title"><span class="module-icon">▤</span><strong>UMA: <span data-live-value="memory">58</span>%</strong><span class="mini-meter"><i data-live-bar="memory"></i></span></div><div class="module-data"><span>Used <b>13.8 GB</b></span><span>Pressure <b>Normal</b></span><span>Compressed <b>1.42 GB</b></span><span>App <b>108 MB</b></span></div></div>
-          <div class="monitor-module codex-module"><div class="module-title"><span class="module-icon">›_</span><strong>Codex Limits: Plus</strong><span class="mini-meter blue"><i style="width:72%"></i></span></div><div class="module-data compact"><span>5H <b>76%</b></span><span>Week <b>81%</b></span></div></div>
-          <div class="monitor-module display-module"><div class="module-title"><span class="module-icon">▰</span><strong>Display: External 1</strong><span class="module-title-trailing"><span class="mini-meter violet"><i style="width:20%"></i></span><span>⌄</span></span></div><div class="display-row display-off"><span>▱</span><b>Retina Display</b><em>Restore</em><small>Built-in · Off</small></div><div class="display-row active"><span>▭</span><b>PG271Q</b><em>External</em><label>Brightness <input type="range" min="0" max="100" value="20" aria-label="Simulated external display brightness"><output>20%</output></label><small>DDC 0 · 15%</small></div></div>
+          <div class="panel-topbar">
+            <span class="live-dot"></span><strong>Fanshu Monitor</strong><small>v0.3.7</small>
+            <span class="panel-spacer"></span><img src="../assets/icons/lock.svg" width="18" height="18" alt=""><img src="../assets/icons/settings.svg" width="18" height="18" alt=""><img src="../assets/icons/power.svg" width="18" height="18" alt=""><time>9:41</time>
+          </div>
+          <div class="monitor-module is-compact">
+            <div class="module-title"><img src="../assets/icons/cpu.svg" width="18" height="18" alt=""><strong>CPU: <span data-live-value="cpu">14</span>%</strong><span class="sparkline orange"></span></div>
+          </div>
+          <div class="monitor-module is-compact">
+            <div class="module-title"><img src="../assets/icons/memory-stick.svg" width="18" height="18" alt=""><strong>UMA: <span data-live-value="memory">58</span>%</strong><span class="mini-meter"><i data-live-bar="memory"></i></span></div>
+          </div>
+          <div class="monitor-module is-compact">
+            <div class="module-title"><img src="../assets/icons/battery-full.svg" width="18" height="18" alt=""><strong>Power: 82%</strong><b class="power-value">18.3 W</b></div>
+          </div>
+          <div class="monitor-module">
+            <div class="module-title"><img src="../assets/icons/square-terminal.svg" width="18" height="18" alt=""><strong>Codex Limits: Plus</strong><span class="mini-meter codex-meter"><i style="width: 76%"></i></span></div>
+            <div class="module-data"><span>5H <b>76%</b></span><span>WEEK <b>81%</b></span></div>
+          </div>
+          <a class="monitor-module f50-module" href="#f50">
+            <div class="module-title"><img src="../assets/icons/radio-tower.svg" width="18" height="18" alt=""><strong>F50</strong><span class="signal-bars" data-strength="5" role="img" aria-label="5 bars"><i></i><i></i><i></i><i></i><i></i></span></div>
+            <div class="module-data">
+              <span>Today <b>6.6 GB</b></span><span>Month <b>50 GB</b></span>
+              <span>5G band <b>n41</b></span><span>5G SNR <b>23 dB</b></span>
+            </div>
+          </a>
+          <div class="monitor-module display-module"><div class="module-title"><img src="../assets/icons/monitor.svg" width="18" height="18" alt=""><strong>Display: External 1</strong><span class="module-title-trailing"><span class="mini-meter violet"><i data-external-meter style="width:20%"></i></span><span>⌄</span></span></div><div class="display-row active"><span>▭</span><b>PG271Q</b><em>External</em><label>Brightness <input type="range" min="0" max="100" value="20" aria-label="Simulated external display brightness"><output>20%</output></label><small>DDC 0 · 15%</small></div></div>
         </div>
       </div>
       <a class="scroll-cue" href="#experience">Explore <span>↓</span></a>
     </section>
 
-    <section class="intro-band reveal" id="experience"><p>More than metrics</p><h2>Make the little things you do every day feel natural</h2></section>
-
-    <section class="interactive-showcase" aria-labelledby="showcase-title">
-      <div class="showcase-nav reveal"><p class="section-label">Interactive demo</p><h2 id="showcase-title">Tap a feature and see it work</h2><div class="feature-tabs" role="tablist" aria-label="Feature demos"><button type="button" role="tab" aria-selected="true" data-demo-tab="display">Displays</button><button type="button" role="tab" aria-selected="false" data-demo-tab="lock">Lock</button><button type="button" role="tab" aria-selected="false" data-demo-tab="mouse">Mouse</button><button type="button" role="tab" aria-selected="false" data-demo-tab="codex">Codex</button></div></div>
+    <section id="experience" class="interactive-showcase" aria-labelledby="showcase-title">
+      <div id="f50" class="showcase-nav reveal"><p class="section-label">Interactive demo</p><h2 id="showcase-title">Inside the menu bar</h2><div class="feature-tabs" role="tablist" aria-label="Feature demos"><button type="button" role="tab" aria-selected="true" data-demo-tab="display">Displays</button><button type="button" role="tab" aria-selected="false" data-demo-tab="lock">Lock</button><button type="button" role="tab" aria-selected="false" data-demo-tab="mouse">Mouse</button><button type="button" role="tab" aria-selected="false" data-demo-tab="codex">Codex</button>
+          <button type="button" role="tab" aria-selected="false" data-demo-tab="f50">F50</button></div></div>
       <div class="demo-stage reveal">
         <div class="demo-copy is-active" data-demo-copy="display"><span class="demo-index">01</span><h3>Brightness keys follow your pointer</h3><p>F1/F2 targets the controllable display under the pointer and passes back to macOS on the built-in display.</p><ul><li>Per-display DDC circuit breaker</li><li>Automatic hot-plug refresh</li><li>Native brightness OSD</li></ul></div>
         <div class="demo-copy" data-demo-copy="lock"><span class="demo-index">02</span><h3>Lock directly, right on time</h3><p>Give different parts of the day their own idle limits, including schedules that cross midnight, without starting a screen saver first.</p><ul><li>Reads system lock settings</li><li>Supports next-day times such as 25:00</li><li>Pause any schedule independently</li></ul></div>
         <div class="demo-copy" data-demo-copy="mouse"><span class="demo-index">03</span><h3>Mouse tools load only when needed</h3><p>Read MX Anywhere 3S DPI, battery, and buttons without keeping HID++ busy in the background.</p><ul><li>DPI input and presets</li><li>Recorded custom shortcuts</li><li>Power-saving reads</li></ul></div>
-        <div class="demo-copy" data-demo-copy="codex"><span class="demo-index">04</span><h3>Usage at a glance</h3><p>Refresh Codex usage when the panel opens, then follow your chosen interval for 5H and weekly limits.</p><ul><li>Plan and remaining quota</li><li>Separate reset times</li><li>No requests while hidden</li></ul></div>
+        <div class="demo-copy" data-demo-copy="codex"><span class="demo-index">04</span><h3>Usage at a glance</h3><p>Read 5H and WEEK limits, reset times and plan details for the current Codex CLI login.</p><ul><li>Plan and remaining quota</li><li>Separate reset times</li><li>Alerts when quota returns to 100%</li></ul></div>
+
+        <div class="demo-copy" data-demo-copy="f50">
+          <span class="demo-index">05</span>
+          <h3>F50 signal and data</h3>
+          <p>Track speed, data and signal through UFI-TOOLS. Keep just the bars in the header and expand for band, signal quality and other readings.</p>
+          <ul><li>10 header readings and 50 optional details</li><li>Alerts at the device’s data cap</li><li>Hidden when you leave the F50 network</li></ul>
+        </div>
+
+        <div class="demo-canvas f50-demo" data-demo-canvas="f50" hidden>
+          <div class="f50-heading">
+            <img src="../assets/icons/radio-tower.svg" width="18" height="18" alt="">
+            <strong>F50<span data-f50-reading></span></strong>
+            <span class="signal-bars" data-strength="5" role="img" aria-label="5 bars"><i></i><i></i><i></i><i></i><i></i></span>
+          </div>
+          <div class="f50-readings">
+            <div>Today<b>6.6 GB</b></div>
+            <div>Month<b>50 GB</b></div>
+            <div>5G band<b data-band>n41</b></div>
+            <div>5G SNR<b data-snr>23 dB</b></div>
+          </div>
+          <div class="f50-cap">
+            <label for="data-cap">Monthly usage<b>50 / 460 GB</b></label>
+            <meter id="data-cap" min="0" max="460" value="50">50 / 460 GB</meter>
+          </div>
+          <label class="f50-choice">Header
+            <select data-f50-header>
+              <option value="none">None</option>
+              <option value="signal">Signal</option>
+              <option value="snr">SINR / SNR</option>
+              <option value="band">Network and band</option>
+              <option value="remaining">Data left</option>
+            </select>
+          </label>
+          <label class="f50-slider">
+            <span>Sample signal</span>
+            <input type="range" min="0" max="5" step="1" value="5" data-f50-range>
+            <output>5 / 5</output>
+          </label>
+        </div>
 
         <div class="demo-canvas" data-demo-canvas="display"><div class="screen-layout"><button class="demo-screen built-in" type="button" data-screen="built-in"><span>Retina Display</span><i></i><small>macOS</small></button><button class="demo-screen external selected" type="button" data-screen="external"><span>PG271Q</span><i></i><small>DDC 20%</small></button><div class="pointer" data-pointer>↖</div></div><div class="brightness-control"><button type="button" data-brightness-step="-5" aria-label="Lower brightness">−</button><div><span>Current target</span><strong data-screen-name>PG271Q</strong></div><input type="range" min="0" max="100" value="20" data-demo-brightness aria-label="Simulated display brightness"><output data-demo-brightness-output>20%</output><button type="button" data-brightness-step="5" aria-label="Raise brightness">＋</button></div></div>
         <div class="demo-canvas" data-demo-canvas="lock" hidden><div class="lock-clock"><time data-demo-clock>23:40</time><span>Sunday</span></div><div class="schedule-line"><b>00:00 — 07:00</b><span>Lock after 5 idle minutes</span><i class="active"></i></div><div class="schedule-line"><b>07:00 — 24:00</b><span>Lock after 20 idle minutes</span><i></i></div><div class="lock-status"><span>✓</span><div><b>Policy saved</b><small>The active rule locks directly to the login screen</small></div></div></div>
         <div class="demo-canvas" data-demo-canvas="mouse" hidden><div class="mouse-device"><div class="mouse-shape"><i></i></div><div><b>MX Anywhere 3S</b><span>Connected · Battery 95%</span></div></div><label class="dpi-control"><span><b>DPI</b><output data-dpi-output>1600</output></span><input type="range" min="400" max="8000" step="100" value="1600" data-dpi-range></label><div class="dpi-presets"><button data-dpi="800">800</button><button class="selected" data-dpi="1600">1.6k</button><button data-dpi="2400">2.4k</button><button data-dpi="4000">4k</button><button data-dpi="8000">8k</button></div></div>
-        <div class="demo-canvas" data-demo-canvas="codex" hidden><div class="quota-heading"><span>›_</span><div><b>Codex Limits: Plus</b><small>Updated just now</small></div></div><div class="quota-row"><div><span>5H remaining</span><b>76%</b></div><meter min="0" max="100" value="76">76%</meter><small>Resets 07/20 18:30</small></div><div class="quota-row"><div><span>Weekly remaining</span><b>81%</b></div><meter min="0" max="100" value="81">81%</meter><small>Resets 07/24 08:00</small></div></div>
+        <div class="demo-canvas" data-demo-canvas="codex" hidden><div class="quota-heading"><span>›_</span><div><b>Codex Limits: Plus</b><small>Updated just now</small></div></div><div class="quota-row"><div><span>5H remaining</span><b>76%</b></div><meter min="0" max="100" value="76">76%</meter><small>Resets 07/20 18:30</small></div><div class="quota-row"><div><span>WEEK remaining</span><b>81%</b></div><meter min="0" max="100" value="81">81%</meter><small>Resets Jul 24</small></div></div>
       </div>
     </section>
 
@@ -88,12 +149,15 @@
 
     <section class="principles-band"><div class="principle reveal"><strong>Hidden means paused</strong><span>Disabled modules stop sampling</span></div><div class="principle reveal"><strong>Device isolation</strong><span>One DDC failure does not block other displays</span></div><div class="principle reveal"><strong>Visible overhead</strong><span>See the app's memory footprint in the panel</span></div></section>
 
-    <section class="faq-section" id="faq" aria-labelledby="faq-title"><div class="faq-heading reveal"><p class="section-label">Q&amp;A</p><h2 id="faq-title">Common questions</h2><p>The things people usually ask before installing</p></div><div class="faq-list reveal"><details><summary>Why does it need Accessibility permission?<span>＋</span></summary><p>F1/F2 takeover and mouse button mapping need access to system input events. Fanshu Monitor only uses this access while those features are enabled and does not record keyboard content.</p></details><details><summary>Can it control every external display?<span>＋</span></summary><p>The display, cable, and connection must support DDC/CI. Each display is classified independently, with a clear reason when control is unavailable.</p></details><details><summary>Will it use a lot of CPU in the background?<span>＋</span></summary><p>Hidden modules stop sampling. Expensive reads such as DDC, HID, and battery telemetry run on demand and use caches.</p></details><details><summary>Does scheduled locking start the screen saver first?<span>＋</span></summary><p>No. When a schedule is active, the app requests the system login lock directly and resumes policy evaluation after login.</p></details><details><summary>Which Macs are supported?<span>＋</span></summary><p>The current release targets Apple Silicon Macs running macOS 26.0 or later and has been build- and launch-verified on macOS 27.0.</p></details><details><summary>Is it free?<span>＋</span></summary><p>Fanshu Monitor is free and open source under the MIT License.</p></details></div></section>
+    <section class="faq-section" id="faq" aria-labelledby="faq-title"><div class="faq-heading reveal"><p class="section-label">Q&amp;A</p><h2 id="faq-title">Common questions</h2><p>The things people usually ask before installing</p></div><div class="faq-list reveal">
+        <details><summary>What does F50 require? Is the password saved?<span>＋</span></summary><p>F50 monitoring is off by default and requires UFI-TOOLS on the device. Only sign in on a trusted network: the device uses unencrypted HTTP. The password is stored in the local Keychain only after a successful sign-in with auto-connect selected. This demo uses sample data.</p></details>
+        <details><summary>Which Codex account supplies the limits?<span>＋</span></summary><p>Fanshu reads the current Codex CLI login without switching desktop accounts. Optional recovery alerts require a measured change from below 100% to 100% for 5H or WEEK.</p></details>
+        <details><summary>Why does it need Accessibility permission?<span>＋</span></summary><p>F1/F2 takeover and mouse button mapping need access to system input events. Fanshu Monitor only uses this access while those features are enabled and does not record keyboard content.</p></details><details><summary>Can it control every external display?<span>＋</span></summary><p>The display, cable, and connection must support DDC/CI. Each display is classified independently, with a clear reason when control is unavailable.</p></details><details><summary>Will it use a lot of CPU in the background?<span>＋</span></summary><p>Hidden modules stop sampling. Expensive reads such as DDC, HID, and battery telemetry run on demand and use caches.</p></details><details><summary>Does scheduled locking start the screen saver first?<span>＋</span></summary><p>No. When a schedule is active, the app requests the system login lock directly and resumes policy evaluation after login.</p></details><details><summary>Which Macs are supported?<span>＋</span></summary><p>The current release targets Apple Silicon Macs running macOS 26.0 or later and has been build- and launch-verified on macOS 27.</p></details><details><summary>Is it free?<span>＋</span></summary><p>Fanshu Monitor is free and open source under the MIT License.</p></details></div></section>
 
     <section class="download-section" id="download"><img src="../images/icon-128.png" alt="" class="download-logo reveal"><div class="reveal"><h2>Let your menu bar handle the details</h2><p>Release notes and source are on GitHub. Build locally on an Apple Silicon Mac running macOS 26 or later.</p></div><div class="hero-actions reveal"><a class="button primary" href="https://github.com/louis16s/fanshu_monitor/releases" target="_blank" rel="noopener">Open Releases</a><a class="button quiet" href="https://github.com/louis16s/fanshu_monitor/issues" target="_blank" rel="noopener">Report an issue</a></div></section>
   </main>
 
-  <footer class="site-footer"><a class="brand" href="#top"><img src="../images/icon-128.png" alt=""><span>Fanshu Monitor</span></a><p>Made for Apple Silicon Macs · v0.3.6</p><div><a href="https://github.com/louis16s/fanshu_monitor" target="_blank" rel="noopener">GitHub</a><a href="https://github.com/louis16s/fanshu_monitor/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a><a href="../zh/" data-lang="zh">中文</a></div></footer>
-  <script src="../assets/site.js"></script>
+  <footer class="site-footer"><a class="brand" href="#top"><img src="../images/icon-128.png" alt=""><span>Fanshu Monitor</span></a><p>Made for Apple Silicon Macs · v0.3.7</p><div><a href="https://github.com/louis16s/fanshu_monitor" target="_blank" rel="noopener">GitHub</a><a href="https://github.com/louis16s/fanshu_monitor/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a><a href="../zh/" data-lang="zh">中文</a></div></footer>
+  <script src="../assets/site.js?v=0.3.7"></script>
 </body>
 </html>

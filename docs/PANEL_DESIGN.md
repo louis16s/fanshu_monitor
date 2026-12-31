@@ -28,6 +28,7 @@
 - 标题结构和间距只在 `FanshuMonitor/Views/Panel/PanelModuleHeader.swift` 修改
 - 模块文件不得为标题行重复声明字号、字重、图标槽、内边距、`fixedSize` 或 `layoutPriority`
 - 详情指标优先复用共享双列网格，不为单个模块复制一套排版
+- 可变长度的明细共用 `PanelDetailList`。短列表保留自然高度，超长列表才滚动；验证时同时展开 Codex 任务和 F50，确保菜单栏的压缩测量不截断内容
 - 需要特例时先扩展共享组件，并在代码中说明特例适用于哪些模块
 
 ## 视觉检查

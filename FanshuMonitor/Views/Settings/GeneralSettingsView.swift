@@ -44,22 +44,20 @@ struct GeneralSettingsView: View {
                     .fixedSize()
                 }
 
-                SettingsDivider()
+            }
 
-                SettingsRow(title: String(localized: "settings.color-scheme")) {
-                    Picker(String(localized: "settings.color-scheme"), selection: $settings.colorSchemePreference) {
-                        ForEach(MonitorColorSchemePreference.allCases) { colorScheme in
-                            ColorSchemeOptionLabel(preference: colorScheme)
-                                .tag(colorScheme)
+            SettingsGroup(String(localized: "settings.menu-bar")) {
+                SettingsRow(title: String(localized: "holiday.title")) {
+                    Picker("holiday.title", selection: $settings.festivalIcon) {
+                        ForEach(FestivalIcon.allCases, id: \.self) { icon in
+                            Text(verbatim: icon.title).tag(icon)
                         }
                     }
                     .labelsHidden()
                     .pickerStyle(.menu)
                     .fixedSize()
                 }
-            }
-
-            SettingsGroup(String(localized: "settings.menu-bar")) {
+                SettingsDivider()
                 SettingsRow(title: String(localized: "settings.halo-ring")) {
                     Picker(String(localized: "settings.halo-ring"), selection: $settings.ringSource) {
                         ForEach(HaloRingSource.allCases) { source in
@@ -137,23 +135,5 @@ struct GeneralSettingsView: View {
     private func refreshPermissionState() {
         accessibilityTrusted = AXIsProcessTrusted()
         inputMonitoringTrusted = CGPreflightListenEventAccess()
-    }
-}
-
-private struct ColorSchemeOptionLabel: View {
-    let preference: MonitorColorSchemePreference
-
-    var body: some View {
-        HStack(spacing: 7) {
-            HStack(spacing: 2) {
-                ForEach(Array(preference.previewColors.enumerated()), id: \.offset) { _, color in
-                    Circle()
-                        .fill(color)
-                        .frame(width: 7, height: 7)
-                }
-            }
-
-            Text(preference.title)
-        }
     }
 }

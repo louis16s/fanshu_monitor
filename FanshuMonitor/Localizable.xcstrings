@@ -684,6 +684,66 @@
         }
       }
     },
+    "holiday.title": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "节日图标" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Holiday icon" } }
+      }
+    },
+    "holiday.automatic": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "自动" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Automatic" } }
+      }
+    },
+    "holiday.classic": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "经典" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Classic" } }
+      }
+    },
+    "holiday.spring": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "春节" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Spring Festival" } }
+      }
+    },
+    "holiday.lantern": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "元宵节" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Lantern Festival" } }
+      }
+    },
+    "holiday.dragonBoat": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "端午节" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Dragon Boat Festival" } }
+      }
+    },
+    "holiday.moon": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "中秋节" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Mid-Autumn Festival" } }
+      }
+    },
+    "holiday.halloween": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "万圣节" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Halloween" } }
+      }
+    },
+    "holiday.christmas": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "圣诞节" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Christmas" } }
+      }
+    },
+    "holiday.newYear": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "元旦" } },
+        "en": { "stringUnit": { "state": "translated", "value": "New Year" } }
+      }
+    },
     "color-scheme.aurora": {
       "localizations": {
         "zh-Hans": {
@@ -1494,6 +1554,174 @@
         "en": { "stringUnit": { "state": "translated", "value": "5H Reset" } }
       }
     },
+    "codex.recovery.title": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "额度恢复提醒" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Full quota alerts" } }
+      }
+    },
+    "codex.recovery.detail": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "5H 或 WEEK 实测恢复到 100% 时提醒" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Notify when 5H or WEEK returns to 100%" } }
+      }
+    },
+    "codex.recovery.denied": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "请在系统设置中允许通知" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Allow notifications in System Settings" } }
+      }
+    },
+    "codex.recovery.message": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "%@ 剩余额度已恢复到 100%%" } },
+        "en": { "stringUnit": { "state": "translated", "value": "%@ remaining quota is back to 100%%" } }
+      }
+    },
+    "codex.recovery.open": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "通知设置" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Notification Settings" } }
+      }
+    },
+    "f50.signIn": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "前往登录" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Sign in" } }
+      }
+    },
+    "f50.connected": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "已连接" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Connected" } }
+      }
+    },
+    "f50.connecting": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "连接中" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Connecting" } }
+      }
+    },
+    "f50.offline": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "连接已断开" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Disconnected" } }
+      }
+    },
+    "f50.incompatible": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "数据不可用" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Unavailable" } }
+      }
+    },
+    "f50.rejected": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "认证失败" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Sign-in failed" } }
+      }
+    },
+    "f50.disconnect": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "断开" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Disconnect" } }
+      }
+    },
+    "f50.password": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "UFI-TOOLS 登录口令" } },
+        "en": { "stringUnit": { "state": "translated", "value": "UFI-TOOLS password" } }
+      }
+    },
+    "f50.loginTitle": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "登录 F50 · UFI-TOOLS" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Sign in to F50 · UFI-TOOLS" } }
+      }
+    },
+    "f50.invalidPassword": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "认证失败，请检查 UFI-TOOLS 登录口令" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Sign-in failed. Check your UFI-TOOLS password" } }
+      }
+    },
+    "f50.unreachable": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "无法连接 F50，请检查 Wi-Fi 和本地网络权限" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Cannot reach F50. Check Wi-Fi and Local Network access" } }
+      }
+    },
+    "f50.cancel": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "取消" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Cancel" } }
+      }
+    },
+    "f50.local": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "密码存入本机钥匙串，仅在当前 F50 网络自动连接。HTTP 未加密，请只使用可信网络" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Save in the local Keychain for this F50 network only. Use a trusted network; HTTP is unencrypted" } }
+      }
+    },
+    "f50.remember": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "保存密码并自动连接" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Save password and connect automatically" } }
+      }
+    },
+    "f50.forget": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "忘记密码" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Forget password" } }
+      }
+    },
+    "f50.confirmForget": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "忘记这个 F50 网络的密码并停止自动连接？" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Forget this F50 password and stop connecting automatically?" } }
+      }
+    },
+    "f50.keychainError": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "无法访问 F50 钥匙串项目" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Unable to access the F50 Keychain item" } }
+      }
+    },
+    "f50.connect": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "连接" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Connect" } }
+      }
+    },
+    "f50.limitReached": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "F50 流量已达上限" } },
+        "en": { "stringUnit": { "state": "translated", "value": "F50 data limit reached" } }
+      }
+    },
+    "f50.limitBody": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "已用 %@，套餐上限 %@" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Used %@ of %@" } }
+      }
+    },
+    "f50.alertTitle": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "流量到限提醒" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Data limit alerts" } }
+      }
+    },
+    "f50.notDetected": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "未检测到 F50" } },
+        "en": { "stringUnit": { "state": "translated", "value": "F50 not detected" } }
+      }
+    },
+    "f50.retry": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "重新检测" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Check again" } }
+      }
+    },
     "codex.updated-at": {
       "localizations": {
         "zh-Hans": { "stringUnit": { "state": "translated", "value": "更新于" } },
@@ -1804,7 +2032,7 @@
         }
       }
     },
-    "settings.codex-header": {
+    "settings.header-value": {
       "localizations": {
         "zh-Hans": { "stringUnit": { "state": "translated", "value": "标题显示" } },
         "en": { "stringUnit": { "state": "translated", "value": "Header Value" } }

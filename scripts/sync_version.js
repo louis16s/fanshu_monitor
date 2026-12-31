@@ -35,14 +35,20 @@ for (const relativePath of websiteFiles) {
 }
 
 const previewVersionPath = join(root, "docs/images/site-preview.version");
-if (websiteChanged || !existsSync(previewVersionPath) || readFileSync(previewVersionPath, "utf8").trim() !== version) {
-  const result = spawnSync("swift", [join(root, "scripts/render_site_preview.swift")], {
-    cwd: root,
-    stdio: "inherit"
+const previewLanguages = ["zh", "en"];
+const needsPreview = websiteChanged || process.argv.includes("--preview") ||
+  !existsSync(previewVersionPath) || readFileSync(previewVersionPath, "utf8").trim() !== version;
+for (const language of previewLanguages) {
+  const output = language === "zh" ? "site-preview.png" : "site-preview.en.png";
+  if (!needsPreview && existsSync(join(root, "docs/images", output))) continue;
+  const result = spawnSync("swift", [join(root, "scripts/render_site_preview.swift"), language], {
+    cwd: root, stdio: "inherit", timeout: 60_000
   });
   if (result.status !== 0) {
-    throw new Error("Could not render docs/images/site-preview.png");
+    throw result.error || new Error(`Could not render docs/images/${output}`);
   }
+}
+if (needsPreview) {
   writeFileSync(previewVersionPath, `${version}\n`);
 }
 

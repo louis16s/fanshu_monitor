@@ -3,6 +3,120 @@ import Testing
 @testable import FanshuMonitor
 
 struct CodexTaskProgressReaderTests {
+    @Test func hiddenWorkersStayOutOfTheTaskList() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let reader = CodexTaskProgressReader(sessionsRoot: root, sessionIndexURL: root.appendingPathComponent("index"))
+        let id = UUID().uuidString.lowercased()
+        let file = root.appendingPathComponent("rollout-\(id).jsonl")
+        let records = """
+        {"type":"session_meta","payload":{"id":"\(id)","source":{"subagent":{}}}}
+        {"type":"event_msg","payload":{"type":"task_started","turn_id":"worker"}}
+
+        """
+        try Data(records.utf8).write(to: file)
+        #expect(await reader.load().isEmpty)
+        try append(Data(#"{"type":"event_msg""#.utf8), to: file)
+        #expect(await reader.load(refreshDiscovery: true).isEmpty)
+    }
+
+    @Test func longTurnRestoresFromRecentWorkWithoutResurrectingFinalOrCancelledTurns() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("rollout-\(UUID().uuidString.lowercased()).jsonl")
+        let index = root.appendingPathComponent("index")
+        let realID = UUID().uuidString.lowercased()
+        let title = String(repeating: "长任务", count: 20)
+        try Data("{\"id\":\"\(realID)\",\"thread_name\":\"\(title)\"}\n".utf8).write(to: index)
+        try Data("{\"type\":\"session_meta\",\"payload\":{\"id\":\"\(realID)\"}}\n".utf8).write(to: url)
+        let file = try FileHandle(forWritingTo: url)
+        try file.truncate(atOffset: 24 * 1_024 * 1_024)
+        try file.close()
+        let work = #"{"type":"event_msg","payload":{"type":"item_completed","turn_id":"a","item":{"type":"Reasoning"}}}"#
+        try append(Data(("\n" + work + "\n").utf8), to: url)
+        let reader = CodexTaskProgressReader(sessionsRoot: root, sessionIndexURL: index)
+        let running = await reader.load()
+        #expect(running.map(\.id) == [realID])
+        #expect(running.first?.title == title)
+        let finish = #"{"type":"response_item","payload":{"type":"message","role":"assistant","phase":"final_answer"}}"#
+        try append(Data((finish + "\n" + work + "\n").utf8), to: url)
+        #expect(await reader.load().isEmpty)
+        let start = #"{"type":"event_msg","payload":{"type":"task_started","turn_id":"a"}}"#
+        let cancelled = #"{"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"a"}}"#
+        try append(Data(([start, work, cancelled, work, ""].joined(separator: "\n")).utf8), to: url)
+        #expect(await reader.load().isEmpty)
+    }
+
+    @Test func aToolCanSendAnAnswerWithoutEndingTheUnderlyingTurn() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let rollout = root.appendingPathComponent("rollout-\(UUID().uuidString.lowercased()).jsonl")
+        let index = root.appendingPathComponent("index")
+        let reader = CodexTaskProgressReader(sessionsRoot: root, sessionIndexURL: index)
+        let start = #"{"type":"event_msg","payload":{"type":"task_started","turn_id":"a"}}"#
+        let tool = #"{"type":"response_item","payload":{"type":"function_call","call_id":"t"}}"#
+        let answer = #"{"type":"event_msg","payload":{"type":"item_completed","turn_id":"a","item":{"type":"AgentMessage","phase":"final_answer"}}}"#
+        let result = #"{"type":"response_item","payload":{"type":"function_call_output","call_id":"t"}}"#
+        let work = #"{"type":"event_msg","payload":{"type":"item_completed","turn_id":"a","item":{"type":"CommandExecution"}}}"#
+        let complete = #"{"type":"event_msg","payload":{"type":"task_complete","turn_id":"a"}}"#
+        try Data([start, tool, answer, result, ""].joined(separator: "\n").utf8).write(to: rollout)
+        #expect(await reader.load().count == 1)
+        try append(Data([work, complete, answer, work, ""].joined(separator: "\n").utf8), to: rollout)
+        #expect(await reader.load().isEmpty)
+        // A cold read can begin at the message, long after task_started.
+        try Data([answer, result, work, ""].joined(separator: "\n").utf8).write(to: rollout)
+        let cold = CodexTaskProgressReader(sessionsRoot: root, sessionIndexURL: index)
+        #expect(await cold.load().count == 1)
+    }
+
+    @Test func duplicateFilesAndUnscopedActivityDoNotDuplicateOrInventTasks() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let id = UUID().uuidString.lowercased()
+        let events = """
+        {"type":"session_meta","payload":{"id":"\(id)"}}
+        {"type":"event_msg","payload":{"type":"item_completed","turn_id":"a","item":{"type":"CommandExecution"}}}
+
+        """
+        for _ in 0..<2 {
+            let url = root.appendingPathComponent("rollout-\(UUID().uuidString.lowercased()).jsonl")
+            try Data(events.utf8).write(to: url)
+        }
+        let other = root.appendingPathComponent("rollout-\(UUID().uuidString.lowercased()).jsonl")
+        let inactive = """
+        {"type":"event_msg","payload":{"type":"token_count"}}
+        {"type":"event_msg","payload":{"type":"item_completed","item":{"type":"Reasoning"}}}
+
+        """
+        try Data(inactive.utf8).write(to: other)
+        let reader = CodexTaskProgressReader(sessionsRoot: root, sessionIndexURL: root.appendingPathComponent("index"))
+        #expect(await reader.load().map(\.id) == [id])
+    }
+
+    @Test func spawnedWorkersAreNotExtraDesktopConversations() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let parent = UUID().uuidString.lowercased()
+        let sources = [#""vscode""#, #"{"subagent":{"thread_spawn":{"parent_thread_id":"\#(parent)"}}}"#]
+        for (i, source) in sources.enumerated() {
+            let id = i == 0 ? parent : UUID().uuidString.lowercased()
+            let events = """
+            {"type":"session_meta","payload":{"id":"\(id)","source":\(source)}}
+            {"type":"event_msg","payload":{"type":"task_started","turn_id":"turn"}}
+
+            """
+            try Data(events.utf8).write(to: root.appendingPathComponent("rollout-\(UUID().uuidString.lowercased()).jsonl"))
+        }
+        let reader = CodexTaskProgressReader(sessionsRoot: root, sessionIndexURL: root.appendingPathComponent("index"))
+        #expect(await reader.load().map(\.id) == [parent])
+        #expect(await reader.load(refreshDiscovery: true).map(\.id) == [parent])
+    }
+
     @Test func sameSizeReplacementAfterTruncationClearsRunningTask() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -100,7 +214,7 @@ struct CodexTaskProgressReaderTests {
         }
     }
 
-    @Test func emptySessionDiscoveryIsCachedForThirtySeconds() async throws {
+    @Test func indexChangeInvalidatesEmptyDiscoveryOnNextRead() async throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
         let sessions = root.appendingPathComponent("sessions", isDirectory: true)
@@ -117,7 +231,7 @@ struct CodexTaskProgressReaderTests {
         let event = #"{"type":"event_msg","payload":{"type":"task_started","turn_id":"turn"}}"#
         try Data((event + "\n").utf8).write(to: rollout)
 
-        #expect(await reader.load(now: Date(timeIntervalSince1970: 29)).isEmpty)
+        #expect(await reader.load(now: Date(timeIntervalSince1970: 2)).count == 1)
         #expect(await reader.load(now: Date(timeIntervalSince1970: 30)).count == 1)
     }
 
@@ -146,6 +260,8 @@ struct CodexTaskProgressReaderTests {
         try append(Data(partialUpdate.dropLast(2).utf8), to: index)
         let partial = await reader.load(now: Date(timeIntervalSince1970: 31))
         #expect(partial.first?.title == "初始任务")
+        await reader.trimIdleCache()
+        #expect(await reader.retainedStateCounts().bufferedBytes == 0)
 
         try append(Data((String(partialUpdate.suffix(2)) + "\n").utf8), to: index)
         let completed = await reader.load(now: Date(timeIntervalSince1970: 62))
@@ -264,6 +380,47 @@ struct CodexTaskProgressReaderTests {
         #expect(await reader.load(now: staleAt).isEmpty)
     }
 
+    @Test func onlyAnUnfinishedToolCallCanExtendTheIdleDeadline() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let now = Date()
+        let timestamp = now.ISO8601Format()
+        var expected = Set<String>()
+        for ending in ["waiting", "returned", "aborted", "noID", "parallel"] {
+            let id = UUID().uuidString.lowercased()
+            let url = root.appendingPathComponent("rollout-\(id).jsonl")
+            var payloads = [#"{"type":"custom_tool_call","call_id":"a"}"#]
+            var terminal = ""
+            switch ending {
+            case "returned":
+                payloads.append(#"{"type":"custom_tool_call_output","call_id":"a"}"#)
+            case "parallel":
+                payloads.append(#"{"type":"function_call","call_id":"b"}"#)
+                payloads.append(#"{"type":"custom_tool_call_output","call_id":"a"}"#)
+                expected.insert(id)
+            case "aborted":
+                terminal = #"{"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"turn"}}"# + "\n"
+            case "noID":
+                payloads = [#"{"type":"custom_tool_call"}"#]
+            default:
+                expected.insert(id)
+            }
+            let start = #"{"type":"event_msg","payload":{"type":"task_started","turn_id":"turn"}}"# + "\n"
+            let records = payloads.map {
+                "{\"timestamp\":\"\(timestamp)\",\"type\":\"response_item\",\"payload\":\($0)}\n"
+            }
+            try Data((start + records.joined() + terminal).utf8).write(to: url)
+        }
+        let reader = CodexTaskProgressReader(sessionsRoot: root, sessionIndexURL: root.appendingPathComponent("index"))
+        #expect(await reader.load(now: now).count == 4)
+        let quiet = now.addingTimeInterval(CodexTaskProgressReader.staleTaskTimeout + 10)
+        #expect(Set(await reader.load(now: quiet).map(\.id)) == expected)
+        let reopened = CodexTaskProgressReader(sessionsRoot: root, sessionIndexURL: root.appendingPathComponent("index"))
+        #expect(Set(await reopened.load(now: quiet).map(\.id)) == expected)
+        #expect(await reopened.load(now: now.addingTimeInterval(CodexTaskProgressReader.pendingToolTimeout + 1)).isEmpty)
+    }
+
     @Test func interruptedTaskStillExpiresAfterClockRollback() async throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -370,6 +527,32 @@ struct CodexTaskProgressReaderTests {
         #expect(task.activeStep == "继续处理")
     }
 
+    @Test func pendingLargeRecordsStayOnDiskUntilTheyGrow() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let index = root.appendingPathComponent("index")
+        let ids = (0..<12).map { _ in UUID().uuidString.lowercased() }
+        let files = ids.map { root.appendingPathComponent("rollout-\($0).jsonl") }
+        let padding = String(repeating: "a", count: 768 * 1024)
+        let start = #"{"type":"event_msg","payload":{"type":"task_started"}}"#
+        let terminal = #"{"type":"event_msg","payload":{"type":"task_complete"},"padding":""#
+        let partial = Data((start + "\n" + terminal + padding).utf8)
+        for file in files { try partial.write(to: file) }
+        try Data("{\"id\":\"\(ids[0])\",\"thread_name\":\"Long\",\"padding\":\"\(padding)".utf8).write(to: index)
+        let reader = CodexTaskProgressReader(sessionsRoot: root, sessionIndexURL: index)
+        let now = Date()
+        #expect(await reader.load(now: now).count == 12)
+        let retained = await reader.retainedStateCounts()
+        #expect(retained.bufferedBytes == 0)
+        #expect(await reader.load(now: now.addingTimeInterval(1)).count == 12)
+        try append(Data("\"}\n".utf8), to: index)
+        for file in files.dropFirst() { try append(Data("\"}\n".utf8), to: file) }
+        let remaining = await reader.load(now: now.addingTimeInterval(31))
+        #expect(remaining.count == 1)
+        #expect(remaining.first?.title == "Long")
+    }
+
     @Test func oversizedPartialRecordDoesNotHideFollowingTerminalEvent() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let sessions = root.appendingPathComponent("sessions")
@@ -414,9 +597,9 @@ struct CodexTaskProgressReaderTests {
         try indexData.write(to: index)
         let reader = CodexTaskProgressReader(sessionsRoot: sessions, sessionIndexURL: index)
         let initial = await reader.load(now: now)
-        #expect(initial.count == 12)
+        #expect(initial.count == 13)
         #expect(initial.allSatisfy { $0.title.hasPrefix("任务") })
-        #expect(!initial.contains { $0.id == threadIDs[0] })
+        #expect(initial.contains { $0.id == threadIDs[0] })
         #expect(await reader.retainedStateCounts().titles <= 256)
 
         try FileManager.default.setAttributes([.modificationDate: now.addingTimeInterval(31)], ofItemAtPath: rollouts[0].path)

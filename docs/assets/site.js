@@ -1,10 +1,8 @@
 const root = document.documentElement;
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const systemDarkMode = window.matchMedia("(prefers-color-scheme: dark)");
-const storedTheme = localStorage.getItem("fanshu-theme");
-
-if (storedTheme === "light" || storedTheme === "dark") {
-  root.dataset.theme = storedTheme;
+function remember(key, value) {
+  try { localStorage.setItem(key, value); } catch { /* Session-only when storage is blocked. */ }
 }
 
 function resolvedTheme() {
@@ -27,7 +25,7 @@ document.querySelectorAll("[data-theme-toggle]").forEach((button) => {
     const current = resolvedTheme();
     const next = current === "dark" ? "light" : "dark";
     root.dataset.theme = next;
-    localStorage.setItem("fanshu-theme", next);
+    remember("fanshu-theme", next);
     updateThemeControls();
   });
 });
@@ -46,7 +44,7 @@ if (header && hero && "IntersectionObserver" in window) {
 }
 
 document.querySelectorAll("[data-lang]").forEach((link) => {
-  link.addEventListener("click", () => localStorage.setItem("fanshu-lang", link.dataset.lang));
+  link.addEventListener("click", () => remember("fanshu-lang", link.dataset.lang));
 });
 
 const nav = document.querySelector("[data-nav]");
@@ -83,7 +81,10 @@ function syncRange(range) {
   const progress = ((Number(range.value) - minimum) / (maximum - minimum)) * 100;
   range.style.setProperty("--range-progress", `${progress}%`);
   const output = range.closest("label")?.querySelector("output");
-  if (output && !range.hasAttribute("data-dpi-range")) output.textContent = `${range.value}%`;
+  if (output && range.closest(".display-row")) {
+    output.textContent = `${range.value}%`;
+    document.querySelector("[data-external-meter]").style.width = `${progress}%`;
+  }
 }
 
 document.querySelectorAll('input[type="range"]').forEach((range) => {
@@ -91,13 +92,73 @@ document.querySelectorAll('input[type="range"]').forEach((range) => {
   range.addEventListener("input", () => syncRange(range));
 });
 
-const demoTabs = document.querySelectorAll("[data-demo-tab]");
+const demoTabs = [...document.querySelectorAll("[data-demo-tab]")];
 function activateDemo(name) {
-  demoTabs.forEach((tab) => tab.setAttribute("aria-selected", String(tab.dataset.demoTab === name)));
+  demoTabs.forEach((tab) => {
+    const selected = tab.dataset.demoTab === name;
+    tab.setAttribute("aria-selected", String(selected));
+    tab.tabIndex = selected ? 0 : -1;
+  });
   document.querySelectorAll("[data-demo-copy]").forEach((copy) => copy.classList.toggle("is-active", copy.dataset.demoCopy === name));
   document.querySelectorAll("[data-demo-canvas]").forEach((canvas) => { canvas.hidden = canvas.dataset.demoCanvas !== name; });
 }
-demoTabs.forEach((tab) => tab.addEventListener("click", () => activateDemo(tab.dataset.demoTab)));
+demoTabs.forEach((tab, index) => {
+  const name = tab.dataset.demoTab;
+  const panel = document.querySelector(`[data-demo-canvas="${name}"]`);
+  tab.id = `tab-${name}`;
+  panel.id = `demo-${name}`;
+  tab.setAttribute("aria-controls", panel.id);
+  panel.setAttribute("role", "tabpanel");
+  panel.setAttribute("aria-labelledby", tab.id);
+  tab.addEventListener("click", () => activateDemo(name));
+  tab.addEventListener("keydown", (event) => {
+    const next = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: demoTabs.length - 1 }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    const target = demoTabs[(next + demoTabs.length) % demoTabs.length];
+    target.focus();
+    target.click();
+  });
+});
+activateDemo(location.hash === "#f50" ? "f50" : "display");
+document.querySelectorAll('a[href="#f50"]').forEach((link) => {
+  link.addEventListener("click", () => activateDemo("f50"));
+});
+window.addEventListener("hashchange", () => {
+  if (location.hash === "#f50") activateDemo("f50");
+});
+
+const signalRange = document.querySelector("[data-f50-range]");
+const signalHeader = document.querySelector("[data-f50-header]");
+const signalBars = document.querySelector(".f50-demo .signal-bars");
+// Example snapshots, not a conversion between bars and radio measurements.
+const samples = [null, [-118, -4], [-109, 2], [-101, 9], [-93, 16], [-83, 23]];
+function updateSignal() {
+  const level = signalRange.valueAsNumber;
+  const sample = samples[level];
+  const english = root.lang === "en";
+  const label = english ? `${level} ${level === 1 ? "bar" : "bars"}` : `${level} 格`;
+  const snr = sample ? `${sample[1]} dB` : "--";
+  const readings = {
+    none: "",
+    signal: sample ? `5G ${sample[0]} dBm` : label,
+    snr: `5G SNR ${snr}`,
+    band: sample ? "5G n41" : "--",
+    remaining: english ? "Data left 410 GB" : "剩余流量 410 GB"
+  };
+  const title = readings[signalHeader.value];
+  document.querySelector("[data-f50-reading]").textContent = title ? `: ${title}` : "";
+  document.querySelector("[data-band]").textContent = sample ? "n41" : "--";
+  document.querySelector("[data-snr]").textContent = snr;
+  signalBars.hidden = signalHeader.value === "remaining";
+  signalBars.dataset.strength = level;
+  signalBars.setAttribute("aria-label", label);
+  signalRange.setAttribute("aria-valuetext", label);
+  signalRange.parentElement.querySelector("output").textContent = `${level} / 5`;
+}
+signalRange.addEventListener("input", updateSignal);
+signalHeader.addEventListener("change", updateSignal);
+updateSignal();
 
 const brightnessRange = document.querySelector("[data-demo-brightness]");
 const brightnessOutput = document.querySelector("[data-demo-brightness-output]");

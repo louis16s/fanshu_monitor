@@ -4,6 +4,10 @@
 
 This file is intended to preserve upstream notices for code that was copied, adapted, or closely derived. Projects listed as "reference only" were used for product or implementation research and are not copied into this repository.
 
+## Website icons
+
+The panel previews use a subset of [Lucide](https://github.com/lucide-icons/lucide/tree/0.468.0) v0.468.0 with adjusted stroke colors. See the [ISC and MIT notices](assets/icons/LICENSE).
+
 ## Bundled, Adapted, Or Closely Derived MIT Material
 
 ### MonitorControl

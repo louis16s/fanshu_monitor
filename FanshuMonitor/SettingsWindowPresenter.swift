@@ -6,6 +6,7 @@ enum SettingsTab: String {
     case general
     case lockScreen
     case mouse
+    case f50
     case about
 }
 
@@ -14,7 +15,7 @@ enum SettingsWindowPresenter {
     static let tabUserInfoKey = "tab"
 
     @MainActor
-    private static weak var settingsWindow: NSWindow?
+    private(set) static weak var settingsWindow: NSWindow?
     @MainActor
     private static var pendingFocus = false
     @MainActor

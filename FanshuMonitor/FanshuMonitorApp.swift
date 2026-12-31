@@ -40,6 +40,7 @@ struct FanshuMonitorApp: App {
         Settings {
             SettingsRootView(
                 settings: settings,
+                f50: monitorStore.f50,
                 mouseController: monitorStore.mouseController,
                 lockScreenController: monitorStore.lockScreenController,
                 updateChecker: monitorStore.updateChecker

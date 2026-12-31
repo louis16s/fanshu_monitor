@@ -1,7 +1,6 @@
 import SwiftUI
 
 struct MonitorPalette {
-    let preference: MonitorColorSchemePreference
     let colorScheme: ColorScheme
 
     private var isDark: Bool {
@@ -28,34 +27,23 @@ struct MonitorPalette {
         isDark ? Color.white.opacity(0.08) : Color(hex: 0x3C485A).opacity(0.08)
     }
 
+    func signalTint(for bars: UInt64) -> Color {
+        switch bars {
+        case 1: Color(hex: isDark ? 0xFF6B63 : 0xD8323C)
+        case 2: Color(hex: isDark ? 0xFF994C : 0xCA570F)
+        case 3: Color(hex: isDark ? 0xFFD052 : 0xA77A00)
+        case 4: Color(hex: isDark ? 0xA2DF5C : 0x59890D)
+        case 5: Color(hex: isDark ? 0x41D99C : 0x008259)
+        default: trackFill
+        }
+    }
+
     func liveDot(for loadLevel: MenuBarComputeLoadLevel) -> Color {
         Color(nsColor: loadLevel.coreColor(darkMode: isDark))
     }
 
     var displayTint: Color {
-        switch preference {
-        case .systemBlue:
-            Color(hex: 0x8B5CF6)
-        case .graphite:
-            Color(hex: 0x64748B)
-        case .rose:
-            Color(hex: 0xD7547F)
-        case .aurora:
-            Color(hex: 0xA855F7)
-        }
-    }
-
-    func moduleTint(for kind: MonitorKind) -> Color {
-        switch preference {
-        case .systemBlue:
-            systemBlueModuleTint(for: kind)
-        case .graphite:
-            graphiteModuleTint(for: kind)
-        case .rose:
-            roseModuleTint(for: kind)
-        case .aurora:
-            auroraModuleTint(for: kind)
-        }
+        Color(hex: 0xA855F7)
     }
 
     func rowGlassTint(for kind: MonitorKind) -> Color {
@@ -75,77 +63,22 @@ struct MonitorPalette {
     }
 
     var displayBadgeFill: Color {
-        switch preference {
-        case .systemBlue, .graphite:
-            Color(hex: 0x7A91B4).opacity(isDark ? 0.16 : 0.10)
-        case .rose, .aurora:
-            displayTint.opacity(isDark ? 0.18 : 0.10)
-        }
+        displayTint.opacity(isDark ? 0.18 : 0.10)
     }
 
     func badgeFill(for kind: MonitorKind) -> Color {
-        switch preference {
-        case .systemBlue, .graphite:
-            moduleTint(for: kind).opacity(isDark ? 0.18 : 0.10)
-        case .rose, .aurora:
-            moduleTint(for: kind).opacity(isDark ? 0.20 : 0.12)
-        }
+        moduleTint(for: kind).opacity(isDark ? 0.20 : 0.12)
     }
 
-    private var neutralGlassTint: Color {
+    var neutralGlassTint: Color {
         Color(hex: 0x7A91B4).opacity(isDark ? 0.12 : 0.06)
     }
 
-    private var neutralSeparator: Color {
+    var neutralSeparator: Color {
         Color(hex: 0x7A91B4).opacity(isDark ? 0.22 : 0.14)
     }
 
-    private func systemBlueModuleTint(for kind: MonitorKind) -> Color {
-        switch kind {
-        case .cpu:
-            Color(hex: 0xD27A4A)
-        case .gpu:
-            Color(hex: 0x5D8CF0)
-        case .memory:
-            Color(hex: 0x42A39A)
-        case .battery:
-            Color(hex: 0x65AF52)
-        case .codex:
-            Color(hex: 0x0A84FF)
-        }
-    }
-
-    private func graphiteModuleTint(for kind: MonitorKind) -> Color {
-        switch kind {
-        case .cpu:
-            Color(hex: 0xC2410C)
-        case .gpu:
-            Color(hex: 0x475569)
-        case .memory:
-            Color(hex: 0x0D9488)
-        case .battery:
-            Color(hex: 0x4D7C0F)
-        case .codex:
-            Color(hex: 0xBE185D)
-        }
-    }
-
-    private func roseModuleTint(for kind: MonitorKind) -> Color {
-        switch kind {
-        case .cpu:
-            Color(hex: 0xE11D48)
-        case .gpu:
-            Color(hex: 0x7C3AED)
-        case .memory:
-            Color(hex: 0x0891B2)
-        case .battery:
-            Color(hex: 0x16A34A)
-        case .codex:
-            Color(hex: 0xF59E0B)
-        }
-    }
-
-    private func auroraModuleTint(for kind: MonitorKind) -> Color {
+    func moduleTint(for kind: MonitorKind) -> Color {
         switch kind {
         case .cpu:
             Color(hex: 0xF97316)

@@ -194,8 +194,9 @@ final class DisplayControlController: ObservableObject {
         discoveryRefreshPending = false
         let generation = wakeRefreshGeneration
         let controls = activeControls
-        worker.refresh(service: service, activeControls: controls) { detectedDisplays in
-            DispatchQueue.main.async {
+        worker.refresh(service: service, activeControls: controls) { [weak self] detectedDisplays in
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
                 defer {
                     self.discoveryRefreshInFlight = false
                     if self.discoveryRefreshPending,
@@ -249,6 +250,8 @@ final class DisplayControlController: ObservableObject {
                     )
                 }
                 if self.displays != mergedDisplays {
+                    let removed = Set(self.displays.map(\.id)).subtracting(mergedDisplays.map(\.id))
+                    if !removed.isEmpty { self.retireDisplayState(removed) }
                     self.displays = mergedDisplays
                 }
                 for display in mergedDisplays {
@@ -888,12 +891,25 @@ final class DisplayControlController: ObservableObject {
             performWrite: { [service, display] value in
                 service.setValue(value, for: key.control, display: display)
             }
-        ) { [self] result in
-            Task { @MainActor [self] in
-                guard generation == self.writeLifecycleGeneration else { return }
+        ) { [weak self] result in
+            Task { @MainActor [weak self] in
+                guard let self, generation == self.writeLifecycleGeneration,
+                      self.latestWriteSequences[result.key] != nil else { return }
                 self.handleWriteResult(result, markUnsupportedOnFailure: markUnsupportedOnFailure)
             }
         }
+    }
+
+    private func retireDisplayState(_ removed: Set<CGDirectDisplayID>) {
+        worker.cancelPendingWrites(for: removed)
+        for id in removed {
+            fallbackValues[id] = nil
+            pendingValues[id] = nil
+        }
+        recentWrittenValues = recentWrittenValues.filter { !removed.contains($0.key.displayID) }
+        latestWriteSequences = latestWriteSequences.filter { !removed.contains($0.key.displayID) }
+        latestConfirmedWriteSequences = latestConfirmedWriteSequences.filter { !removed.contains($0.key.displayID) }
+        displayModeFailureIDs.subtract(removed)
     }
 
     private func seedFallbackValues(for display: ControlledDisplay) {
@@ -931,7 +947,7 @@ final class DisplayControlController: ObservableObject {
 
     private func pruneExpiredRecentValues() {
         let now = Date()
-        recentWrittenValues = recentWrittenValues.filter { now.timeIntervalSince($0.value.date) < 3 }
+        recentWrittenValues = recentWrittenValues.filter { (0..<3).contains(now.timeIntervalSince($0.value.date)) }
     }
 
     private func updateLocalValue(_ value: Double, for control: DisplayControlKind, displayID: CGDirectDisplayID) {

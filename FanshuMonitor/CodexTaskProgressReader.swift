@@ -25,10 +25,12 @@ actor CodexTaskProgressReader {
     // terminal event. Keep the fallback long enough for quiet tool calls, but
     // never let an abandoned task remain visible indefinitely.
     static let staleTaskTimeout: TimeInterval = 120
+    // Some tools return just after two minutes. Only an outstanding, paired
+    // call warrants extra time, and even that must expire after a crash.
+    static let pendingToolTimeout: TimeInterval = 300
     private static let readChunkBytes = 256 * 1_024
     private static let maximumRecordBytes = 1_024 * 1_024
     static let maximumRolloutReadBytes: UInt64 = 2 * 1_024 * 1_024
-    private static let maximumCandidates = 12
     private static let maximumCachedTitles = 256
     private static let threadIDRegex = try? NSRegularExpression(
         pattern: #"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$"#
@@ -51,8 +53,18 @@ actor CodexTaskProgressReader {
     private struct JSONLineBuffer {
         var remainder = Data()
         var isDroppingPartialLine = false
+        private(set) var deferredBytes: UInt64 = 0
+
+        // Keep the observed EOF as the high-water mark. Revisit a large
+        // unfinished record only when the file actually grows.
+        mutating func deferTail(above limit: Int = 16 * 1024) {
+            guard remainder.count > limit else { return }
+            deferredBytes = UInt64(remainder.count)
+            remainder = Data()
+        }
 
         mutating func consume(_ data: Data, processLine: (Data.SubSequence) -> Void) {
+            deferredBytes = 0
             let limit = CodexTaskProgressReader.maximumRecordBytes
             var start = data.startIndex
             while let end = data[start...].firstIndex(of: 0x0A) {
@@ -86,19 +98,27 @@ actor CodexTaskProgressReader {
         var fileIdentity: FileIdentity?
         var lines = JSONLineBuffer()
         var currentTurnID: String?
+        var hasEnded = false
         var isTaskActive = false
         var completedSteps = 0
         var totalSteps = 0
         var activeStep: String?
         var lastActivityAt: Date?
+        var pendingCalls: Set<String> = []
 
-        mutating func resetTask() {
+        var idleLimit: TimeInterval {
+            pendingCalls.isEmpty ? CodexTaskProgressReader.staleTaskTimeout : CodexTaskProgressReader.pendingToolTimeout
+        }
+
+        mutating func resetTask(ended: Bool = false) {
+            hasEnded = ended
             currentTurnID = nil
             isTaskActive = false
             completedSteps = 0
             totalSteps = 0
             activeStep = nil
             lastActivityAt = nil
+            pendingCalls.removeAll()
         }
     }
 
@@ -121,18 +141,27 @@ actor CodexTaskProgressReader {
     private var sessionIndexOffset: UInt64 = 0
     private var sessionIndexIdentity: FileIdentity?
     private var sessionIndexLines = JSONLineBuffer()
+    private var indexRevision: String?
 
     init(
-        sessionsRoot: URL = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".codex/sessions", isDirectory: true),
-        sessionIndexURL: URL = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".codex/session_index.jsonl")
+        sessionsRoot: URL = CodexHome.directory.appendingPathComponent("sessions", isDirectory: true),
+        sessionIndexURL: URL = CodexHome.directory.appendingPathComponent("session_index.jsonl")
     ) {
         self.sessionsRoot = sessionsRoot
         self.sessionIndexURL = sessionIndexURL
     }
 
-    func load(now: Date = Date()) -> [CodexTaskProgress] {
+    func trimIdleCache() {
+        for url in Array(statesByURL.keys) {
+            statesByURL[url]?.lines.deferTail(above: 0)
+        }
+        sessionIndexLines.deferTail(above: 0)
+        let pinned = Set(candidates.map(\.threadID))
+        titleByThreadID = titleByThreadID.filter { pinned.contains($0.key) }
+        titleOrderByThreadID = titleOrderByThreadID.filter { pinned.contains($0.key) }
+    }
+
+    func load(now: Date = Date(), refreshDiscovery: Bool = false) -> [CodexTaskProgress] {
         guard !Task.isCancelled else { return [] }
         if let lastObservedDate, now < lastObservedDate {
             lastDiscovery = .distantPast
@@ -144,7 +173,9 @@ actor CodexTaskProgressReader {
         }
         lastObservedDate = now
 
-        if now.timeIntervalSince(lastDiscovery) >= 30 {
+        let revision = CodexHome.revision(at: sessionIndexURL)
+        if refreshDiscovery || revision != indexRevision || now.timeIntervalSince(lastDiscovery) >= 30 {
+            indexRevision = revision
             discoverRecentRollouts(now: now)
         }
         guard !Task.isCancelled else {
@@ -153,17 +184,18 @@ actor CodexTaskProgressReader {
         }
 
         var result: [CodexTaskProgress] = []
+        var included = Set<String>()
         for candidate in candidates {
             guard !Task.isCancelled else { return [] }
-            var state = statesByURL[candidate.url] ?? RolloutState()
+            var state = statesByURL.removeValue(forKey: candidate.url) ?? RolloutState()
             update(candidate: candidate, state: &state, now: now)
             statesByURL[candidate.url] = state
-            guard state.isTaskActive else { continue }
+            guard state.isTaskActive, included.insert(candidate.threadID).inserted else { continue }
 
             result.append(
                 CodexTaskProgress(
                     id: candidate.threadID,
-                    title: compactTitle(titleByThreadID[candidate.threadID] ?? "Codex 任务"),
+                    title: titleByThreadID[candidate.threadID] ?? "Codex 任务",
                     completedSteps: state.completedSteps,
                     totalSteps: state.totalSteps,
                     activeStep: state.activeStep
@@ -186,54 +218,70 @@ actor CodexTaskProgressReader {
     private func discoverRecentRollouts(now: Date) {
         lastDiscovery = now
 
+        do {
+            candidates = try recentRollouts(now: now)
+        } catch {
+            if !Task.isCancelled {
+                AppLogger.codex.debug("Session directory temporarily unavailable; keeping current task state")
+            }
+            return
+        }
+        let retainedURLs = Set(candidates.map(\.url))
+        statesByURL = statesByURL.filter { retainedURLs.contains($0.key) }
+        missingTitleIDs.formIntersection(Set(candidates.map(\.threadID)))
+        guard !candidates.isEmpty else { return }
+        let readWholeIndex = updateSessionTitles()
+        recoverMissingTitles(indexWasFullyRead: readWholeIndex)
+    }
+
+    private func recentRollouts(now: Date) throws -> [RolloutCandidate] {
         guard let enumerator = FileManager.default.enumerator(
             at: sessionsRoot,
             includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey],
             options: [.skipsHiddenFiles]
         ) else {
             let status = sessionsRoot.path.withCString { Darwin.access($0, F_OK) }
-            if status == -1, errno == ENOENT {
-                candidates.removeAll(keepingCapacity: true)
-                statesByURL.removeAll(keepingCapacity: true)
-            } else {
-                AppLogger.codex.debug("Session directory temporarily unavailable; keeping current task state")
-            }
-            return
+            if status == -1, errno == ENOENT { return [] }
+            throw CocoaError(.fileReadUnknown)
         }
 
+        let known = Dictionary(uniqueKeysWithValues: candidates.map { ($0.url, $0.threadID) })
         var discovered: [RolloutCandidate] = []
-        discovered.reserveCapacity(Self.maximumCandidates + 1)
         for case let url as URL in enumerator {
-            guard !Task.isCancelled else { return }
+            try Task.checkCancellation()
             guard url.pathExtension == "jsonl",
-                  url.lastPathComponent.hasPrefix("rollout-"),
-                  let threadID = threadID(from: url)
+                  url.lastPathComponent.hasPrefix("rollout-")
             else {
                 continue
             }
             let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey])
-            guard values?.isRegularFile == true, let modifiedAt = values?.contentModificationDate else {
+            guard values?.isRegularFile == true, let modifiedAt = values?.contentModificationDate,
+                  now.timeIntervalSince(modifiedAt) < Self.pendingToolTimeout,
+                  let filenameID = threadID(from: url) else {
                 continue
             }
-            let candidate = RolloutCandidate(url: url, threadID: threadID, modifiedAt: modifiedAt)
-            let insertionIndex = discovered.firstIndex {
-                candidate.modifiedAt > $0.modifiedAt
-                    || (candidate.modifiedAt == $0.modifiedAt && candidate.url.path < $0.url.path)
-            } ?? discovered.endIndex
-            if insertionIndex < Self.maximumCandidates {
-                discovered.insert(candidate, at: insertionIndex)
-                if discovered.count > Self.maximumCandidates {
-                    discovered.removeLast()
-                }
-            }
+            guard let id = known[url] ?? conversationID(at: url, fallback: filenameID) else { continue }
+            discovered.append(RolloutCandidate(url: url, threadID: id, modifiedAt: modifiedAt))
         }
 
-        candidates = discovered
-        let retainedURLs = Set(candidates.map(\.url))
-        statesByURL = statesByURL.filter { retainedURLs.contains($0.key) }
-        missingTitleIDs.formIntersection(Set(candidates.map(\.threadID)))
-        let readWholeIndex = updateSessionTitles()
-        recoverMissingTitles(indexWasFullyRead: readWholeIndex)
+        return discovered.sorted {
+            $0.modifiedAt == $1.modifiedAt ? $0.url.path < $1.url.path : $0.modifiedAt > $1.modifiedAt
+        }
+    }
+
+    // A migrated conversation may no longer match its filename. A subagent's
+    // own rollout is work within the parent, not another desktop conversation.
+    private func conversationID(at url: URL, fallback: String) -> String? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return fallback }
+        defer { try? handle.close() }
+        guard let prefix = try? handle.read(upToCount: 128 * 1024),
+              let end = prefix.firstIndex(of: 10),
+              let record = try? JSONSerialization.jsonObject(with: prefix[..<end]) as? [String: Any],
+              record["type"] as? String == "session_meta",
+              let payload = record["payload"] as? [String: Any] else { return fallback }
+        if let source = payload["source"] as? [String: Any], source["subagent"] != nil { return nil }
+        guard let id = payload["id"] as? String, UUID(uuidString: id) != nil else { return fallback }
+        return id.lowercased()
     }
 
     private func update(candidate: RolloutCandidate, state: inout RolloutState, now: Date) {
@@ -255,7 +303,7 @@ actor CodexTaskProgressReader {
 
         if let modifiedAt = attributes[.modificationDate] as? Date,
            state.isTaskActive,
-           now.timeIntervalSince(modifiedAt) >= Self.staleTaskTimeout {
+           now.timeIntervalSince(modifiedAt) >= state.idleLimit {
             state.resetTask()
             return
         }
@@ -271,11 +319,12 @@ actor CodexTaskProgressReader {
             return
         }
         defer { try? handle.close() }
+        defer { state.lines.deferTail() }
 
         do {
             let readOffset = initialRead
                 ? try initialReadOffset(handle: handle, fileSize: fileSize)
-                : state.offset
+                : state.offset - state.lines.deferredBytes
             try Task.checkCancellation()
             if initialRead && readOffset > 0 {
                 try handle.seek(toOffset: readOffset - 1)
@@ -302,8 +351,8 @@ actor CodexTaskProgressReader {
 
     private func initialReadOffset(handle: FileHandle, fileSize: UInt64) throws -> UInt64 {
         guard fileSize > Self.maximumRolloutReadBytes else { return 0 }
-        let chunkSize: UInt64 = 1_024 * 1_024
-        let maximumSearchBytes: UInt64 = 16 * chunkSize
+        let chunkSize = UInt64(Self.readChunkBytes)
+        let maximumSearchBytes: UInt64 = 16 * 1_024 * 1_024
         let lowerBound = fileSize > maximumSearchBytes ? fileSize - maximumSearchBytes : 0
         var chunkEnd = fileSize
         while chunkEnd > lowerBound {
@@ -343,15 +392,35 @@ actor CodexTaskProgressReader {
 
         if root["type"] as? String == "event_msg" {
             switch payloadType {
-            case "task_started":
+            case "task_started", "turn_started":
                 state.resetTask()
                 state.isTaskActive = true
                 state.currentTurnID = payload["turn_id"] as? String
                 state.lastActivityAt = eventTime
+            case "item_started", "item_completed":
+                guard !state.hasEnded, let turn = payload["turn_id"] as? String, !turn.isEmpty,
+                      let item = payload["item"] as? [String: Any],
+                      let kind = item["type"] as? String else { return }
+                if kind == "AgentMessage", item["phase"] as? String == "final_answer" {
+                    // A tool can publish an AgentMessage while its turn keeps
+                    // running. Only an actual final response or terminal event
+                    // rules out later activity in this turn.
+                    if state.pendingCalls.isEmpty, state.currentTurnID == nil || state.currentTurnID == turn {
+                        state.resetTask()
+                    }
+                    return
+                }
+                // A long turn can start many megabytes before the tail. Only
+                // turn-scoped work, not a usage counter or file touch, can resume it.
+                guard Self.workItemTypes.contains(kind),
+                      state.currentTurnID == nil || state.currentTurnID == turn else { return }
+                state.isTaskActive = true
+                state.currentTurnID = turn
+                state.lastActivityAt = eventTime
             case let type where Self.terminalTaskEventTypes.contains(type):
                 let completedTurnID = payload["turn_id"] as? String
                 if state.currentTurnID == nil || completedTurnID == nil || completedTurnID == state.currentTurnID {
-                    state.resetTask()
+                    state.resetTask(ended: true)
                 }
             default:
                 if state.isTaskActive,
@@ -363,11 +432,21 @@ actor CodexTaskProgressReader {
             return
         }
 
-        guard state.isTaskActive, root["type"] as? String == "response_item" else { return }
+        guard root["type"] as? String == "response_item" else { return }
         if payloadType == "message", payload["role"] as? String == "assistant",
-           payload["channel"] as? String == "final" {
-            state.resetTask()
+           payload["channel"] as? String == "final" || payload["phase"] as? String == "final_answer" {
+            state.resetTask(ended: true)
             return
+        }
+        guard state.isTaskActive else { return }
+        if let id = payload["call_id"] as? String, !id.isEmpty, id.utf8.count <= 128 {
+            switch payloadType {
+            case "function_call", "custom_tool_call":
+                if state.pendingCalls.count < 32 { state.pendingCalls.insert(id) }
+            case "function_call_output", "custom_tool_call_output":
+                state.pendingCalls.remove(id)
+            default: break
+            }
         }
         if payloadType != "message" || payload["role"] as? String == "assistant" {
             state.lastActivityAt = eventTime
@@ -379,7 +458,7 @@ actor CodexTaskProgressReader {
     private func expireIfStale(state: inout RolloutState, now: Date) {
         guard state.isTaskActive,
               let lastActivityAt = state.lastActivityAt,
-              now.timeIntervalSince(lastActivityAt) >= Self.staleTaskTimeout else {
+              now.timeIntervalSince(lastActivityAt) >= state.idleLimit else {
             return
         }
         state.resetTask()
@@ -401,7 +480,14 @@ actor CodexTaskProgressReader {
         "interrupted"
     ]
 
-    private static let lifecycleEventMarkers = terminalTaskEventTypes.union(["task_started"]).map {
+    private static let workItemTypes: Set<String> = [
+        "Reasoning", "AgentMessage", "CommandExecution", "McpToolCall", "DynamicToolCall",
+        "FileChange", "WebSearch", "ImageGeneration", "Plan", "CollabAgentToolCall"
+    ]
+
+    private static let lifecycleEventMarkers = terminalTaskEventTypes.union([
+        "task_started", "turn_started", "item_started", "item_completed"
+    ]).map {
         Data(("\"type\":\"" + $0 + "\"").utf8)
     }
 
@@ -501,7 +587,8 @@ actor CodexTaskProgressReader {
         do {
             let handle = try FileHandle(forReadingFrom: sessionIndexURL)
             defer { try? handle.close() }
-            try handle.seek(toOffset: sessionIndexOffset)
+            defer { sessionIndexLines.deferTail() }
+            try handle.seek(toOffset: sessionIndexOffset - sessionIndexLines.deferredBytes)
             let completed = try readChunks(handle: handle, fileSize: fileSize) { data, offset in
                 var lines = JSONLineBuffer()
                 swap(&lines, &sessionIndexLines)
@@ -575,7 +662,9 @@ actor CodexTaskProgressReader {
         else {
             return
         }
-        titleByThreadID[id] = compactTitle(title)
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        titleByThreadID[id] = String(name.prefix(512))
         titleOrder &+= 1
         titleOrderByThreadID[id] = titleOrder
         missingTitleIDs.remove(id)
@@ -587,7 +676,7 @@ actor CodexTaskProgressReader {
         let recentIDs = titleOrderByThreadID
             .filter { !pinnedIDs.contains($0.key) }
             .sorted { $0.value > $1.value }
-            .prefix(Self.maximumCachedTitles - pinnedIDs.count)
+            .prefix(max(0, Self.maximumCachedTitles - pinnedIDs.count))
             .map(\.key)
         let retainedIDs = pinnedIDs.union(recentIDs)
         titleByThreadID = titleByThreadID.filter { retainedIDs.contains($0.key) }
@@ -605,9 +694,4 @@ actor CodexTaskProgressReader {
         return String(stem[range])
     }
 
-    private func compactTitle(_ title: String) -> String {
-        let value = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard value.count > 24 else { return value }
-        return String(value.prefix(23)) + "…"
-    }
 }

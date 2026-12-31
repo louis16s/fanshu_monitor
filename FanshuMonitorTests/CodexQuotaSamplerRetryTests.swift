@@ -3,24 +3,59 @@ import CFNetwork
 import Testing
 @testable import FanshuMonitor
 
+extension CodexRateLimits {
+    static func fixture(_ json: String) throws -> Self {
+        try JSONDecoder().decode(Self.self, from: Data(json.utf8))
+    }
+}
+
 struct CodexQuotaSamplerRetryTests {
-    @Test(.timeLimit(.minutes(1))) func releasedRequestCannotOverwriteNewQuota() async throws {
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false])
+    func aDelayedResponseCannotCrossAnAccountChange(loadNewFirst: Bool) async throws {
         let auth = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try Data(#"{"tokens":{"access_token":"fake"}}"#.utf8).write(to: auth)
         defer { try? FileManager.default.removeItem(at: auth) }
+        try Data("old".utf8).write(to: auth)
+        let initialRevision = CodexHome.revision(at: auth)
+        let started = AsyncStream<Void>.makeStream()
+        let resume = AsyncStream<Void>.makeStream()
+        let saves = CodexRetryCounter()
+        let client = CodexUsageClient(loginMarkerURL: auth, transport: {
+            if CodexHome.revision(at: auth) == initialRevision {
+                started.continuation.finish()
+                for await _ in resume.stream {}
+                return try .fixture(#"{"accountId":"test","rateLimits":{"planType":"plus","primary":{"usedPercent":0,"windowDurationMins":300}}}"#)
+            }
+            return try .fixture(#"{"accountId":"new","rateLimits":{"planType":"pro","primary":{"usedPercent":40,"windowDurationMins":300}}}"#)
+        })
+        let sampler = CodexQuotaSampler(client: client, saveReport: { _ in _ = saves.increment() })
+        async let old = sampler.sample(previous: nil)
+        for await _ in started.stream {}
+        try Data("new".utf8).write(to: auth, options: .atomic)
+        if loadNewFirst {
+            _ = await sampler.sample(previous: nil)
+        }
+        resume.continuation.finish()
+        let stale = await old
+        #expect(stale.summary != "Plus")
+        let latest = await sampler.sample(previous: stale)
+        #expect(latest.summary == "Pro")
+        #expect(latest.samples == [60])
+        #expect(latest.context?.revision == CodexHome.revision(at: auth))
+        #expect(saves.value == 1)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func releasedRequestCannotOverwriteNewQuota() async throws {
         let started = AsyncStream<Void>.makeStream()
         let calls = CodexRetryCounter()
         let saves = CodexRetryCounter()
-        let client = CodexUsageClient(authFileURL: auth, transport: { request in
-            let url = try #require(request.url)
-            let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+        let client = CodexUsageClient(transport: {
             if calls.increment() == 1 {
                 started.continuation.finish()
                 // Simulate a transport that still delivers a response after cancellation.
                 try? await Task.sleep(for: .seconds(10))
-                return (Data(#"{"rate_limit":{"primary_window":{"used_percent":90}}}"#.utf8), response)
+                return try .fixture(#"{"accountId":"test","rateLimits":{"planType":"plus","primary":{"usedPercent":90,"windowDurationMins":300}}}"#)
             }
-            return (Data(#"{"rate_limit":{"primary_window":{"used_percent":20}}}"#.utf8), response)
+            return try .fixture(#"{"accountId":"test","rateLimits":{"planType":"plus","primary":{"usedPercent":20,"windowDurationMins":300}}}"#)
         })
         let sampler = CodexQuotaSampler(client: client, saveReport: { _ in _ = saves.increment() })
         async let old = sampler.sample(previous: nil)
@@ -34,18 +69,13 @@ struct CodexQuotaSamplerRetryTests {
     }
 
     @Test func historyCountsCommittedSuccessfulRequestsRatherThanReads() async throws {
-        let auth = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try Data(#"{"tokens":{"access_token":"fake"}}"#.utf8).write(to: auth)
-        defer { try? FileManager.default.removeItem(at: auth) }
         let clock = CodexRetryClock()
         let counter = CodexRetryCounter()
-        let client = CodexUsageClient(authFileURL: auth, transport: { request in
+        let client = CodexUsageClient(transport: {
             let number = counter.increment()
             if number == 1 { try await Task.sleep(for: .milliseconds(50)) }
-            if number > 2 { throw URLError(.timedOut) }
-            let url = try #require(request.url)
-            let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
-            return (Data(#"{"rate_limit":{"primary_window":{"used_percent":20}}}"#.utf8), response)
+            if number > 2 { throw CodexUsageError.networkTimedOut }
+            return try .fixture(#"{"accountId":"test","rateLimits":{"planType":"plus","primary":{"usedPercent":20,"windowDurationMins":300}}}"#)
         })
         let sampler = CodexQuotaSampler(client: client, now: clock.now, saveReport: { _ in })
         let initial = MonitorModule.placeholder(kind: .codex)
@@ -107,19 +137,47 @@ struct CodexQuotaSamplerRetryTests {
         #expect(http?[kCFNetworkProxiesHTTPSPort as String] as? Int == 8080)
     }
 
+    @Test @MainActor func responseLatencyCannotSkipEveryOtherBackgroundRefresh() async throws {
+        let clock = CodexRetryClock()
+        let calls = CodexRetryCounter()
+        let client = CodexUsageClient(transport: {
+            _ = calls.increment()
+            clock.advance(by: 2)
+            return try .fixture(#"{"accountId":"a","rateLimits":{"primary":{"usedPercent":13,"windowDurationMins":10080}}}"#)
+        }, now: clock.now)
+        let sampler = CodexQuotaSampler(client: client, now: clock.now, saveReport: { _ in })
+        let coordinator = SamplingCoordinator { sampler }
+        let schedule = MonitorRefreshSchedule()
+        let start = clock.now()
+        schedule.markRefreshed([.codex], at: start)
+        let initial = try #require(await coordinator.refreshCodex(previous: nil, force: true))
+        schedule.applyCodexRefresh(initial)
+        #expect(initial.lastSuccessfulRefreshDate == start.addingTimeInterval(2))
+        for elapsed in stride(from: 5, through: 305, by: 5) {
+            clock.set(start.addingTimeInterval(Double(elapsed)))
+            if elapsed == 60 {
+                let cached = try #require(await coordinator.refreshCodex(previous: initial.module, force: false))
+                #expect(cached.lastSuccessfulRefreshDate == initial.lastSuccessfulRefreshDate)
+                schedule.applyCodexRefresh(cached)
+            }
+            let due = schedule.dueKinds(at: clock.now(), visibleKinds: [.codex], panelVisible: false)
+            if due.contains(.codex) {
+                #expect(elapsed == 305)
+                _ = await coordinator.refreshCodex(previous: initial.module, force: false)
+            }
+        }
+        #expect(calls.value == 2)
+    }
+
     @Test func coordinatorReturnsIndependentRetryDeadline() async throws {
-        let auth = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try Data(#"{"tokens":{"access_token":"fake"}}"#.utf8).write(to: auth)
-        defer { try? FileManager.default.removeItem(at: auth) }
         let clock = CodexRetryClock()
         let counter = CodexRetryCounter()
-        let client = CodexUsageClient(authFileURL: auth, transport: { request in
-            if counter.increment() <= 3 { throw URLError(.timedOut) }
-            let response = try #require(HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil))
-            return (Data(#"{"rate_limit":{"primary_window":{"used_percent":20}}}"#.utf8), response)
+        let client = CodexUsageClient(transport: {
+            if counter.increment() <= 3 { throw CodexUsageError.networkTimedOut }
+            return try .fixture(#"{"accountId":"test","rateLimits":{"planType":"plus","primary":{"usedPercent":20,"windowDurationMins":300}}}"#)
         })
         let sampler = CodexQuotaSampler(client: client, now: clock.now, saveReport: { _ in })
-        let coordinator = SamplingCoordinator(codexSampler: sampler)
+        let coordinator = SamplingCoordinator { sampler }
         for delay in [15.0, 30.0, 60.0] {
             let result = try #require(await coordinator.refreshCodex(previous: nil, force: false, refreshInterval: 600))
             #expect(result.refreshInterval == 600)
@@ -136,22 +194,14 @@ struct CodexQuotaSamplerRetryTests {
     }
 
     @Test(arguments: [false, true])
-    func accountSelectionAndFailedResetUseExistingBackoff(force: Bool) async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let auth = root.appendingPathComponent("auth.json")
-        try Data(#"{"tokens":{"access_token":"test","account_id":"selected-account"}}"#.utf8).write(to: auth)
+    func failedResetUsesExistingBackoff(force: Bool) async throws {
         let clock = CodexRetryClock()
         let counter = CodexRetryCounter()
         let savedReports = CodexRetryCounter()
         let realCacheBefore = UserDefaults.standard.data(forKey: "codex.quota.lastSuccessfulReport")
-        let client = CodexUsageClient(authFileURL: auth, transport: { request in
-            #expect(request.value(forHTTPHeaderField: "ChatGPT-Account-Id") == "selected-account")
-            #expect(request.cachePolicy == .reloadIgnoringLocalCacheData)
-            if counter.increment() > 1 { throw URLError(.timedOut) }
-            let response = try #require(HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil))
-            return (Data(#"{"plan_type":"plus","rate_limit":{"primary_window":{"used_percent":20,"reset_at":1055,"limit_window_seconds":18000}}}"#.utf8), response)
+        let client = CodexUsageClient(transport: {
+            if counter.increment() > 1 { throw CodexUsageError.networkTimedOut }
+            return try .fixture(#"{"accountId":"test","rateLimits":{"planType":"plus","primary":{"usedPercent":20,"windowDurationMins":300,"resetsAt":1055}}}"#)
         })
         let sampler = CodexQuotaSampler(client: client, now: clock.now, saveReport: { _ in
             _ = savedReports.increment()
@@ -176,8 +226,7 @@ struct CodexQuotaSamplerRetryTests {
     }
 
     @Test func quotaRemainingIsClampedAndIndependentOfWindowOrder() throws {
-        let data = Data(#"{"plan_type":"pro","rate_limit":{"primary_window":{"used_percent":110,"limit_window_seconds":604800},"secondary_window":{"used_percent":-5,"limit_window_seconds":18000}}}"#.utf8)
-        let report = try CodexUsageClient.parseUsage(data)
+        let report = try CodexRateLimits.fixture(#"{"accountId":"new","rateLimits":{"planType":"pro","primary":{"usedPercent":110,"windowDurationMins":10080},"secondary":{"usedPercent":-5,"windowDurationMins":300}}}"#).report()
         let module = CodexQuotaSampler.module(from: report)
         #expect(module.summary == "Pro")
         #expect(module.metrics.first { $0.name == "five-hour" }?.value == "100%")
@@ -187,21 +236,10 @@ struct CodexQuotaSamplerRetryTests {
     }
 
     @Test func codexUsageClientUsesItsInjectedClockForFetchedAt() async throws {
-        let auth = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try Data(#"{"tokens":{"access_token":"test"}}"#.utf8).write(to: auth)
-        defer { try? FileManager.default.removeItem(at: auth) }
         let expectedNow = Date(timeIntervalSince1970: 1_800_000_000)
         let client = CodexUsageClient(
-            authFileURL: auth,
-            transport: { request in
-                let url = try #require(request.url)
-                let response = try #require(HTTPURLResponse(
-                    url: url,
-                    statusCode: 200,
-                    httpVersion: nil,
-                    headerFields: nil
-                ))
-                return (Data(#"{"plan_type":"plus"}"#.utf8), response)
+            transport: {
+                return try .fixture(#"{"accountId":"test","rateLimits":{"planType":"plus","primary":{"usedPercent":20,"windowDurationMins":300}}}"#)
             },
             now: { expectedNow }
         )
@@ -231,33 +269,17 @@ struct CodexQuotaSamplerRetryTests {
     }
 
     @Test func failedRefreshRetriesBeforeTheNormalRefreshInterval() async throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
-        let authURL = root.appendingPathComponent("auth.json")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        try Data(#"{"tokens":{"access_token":"test-token"}}"#.utf8).write(to: authURL)
-        defer { try? FileManager.default.removeItem(at: root) }
 
         let clock = CodexRetryClock()
         let counter = CodexRetryCounter()
-        let responseData = Data(#"{"plan_type":"plus","rate_limit":{"primary_window":{"used_percent":20,"limit_window_seconds":18000}}}"#.utf8)
+        let responseData = #"{"accountId":"test","rateLimits":{"planType":"plus","primary":{"usedPercent":20,"windowDurationMins":300}}}"#
         let client = CodexUsageClient(
-            authFileURL: authURL,
-            usageURL: try #require(URL(string: "https://example.com/usage")),
-            transport: { request in
+            transport: {
                 let attempt = counter.increment()
                 if attempt == 1 {
-                    throw URLError(.timedOut)
+                    throw CodexUsageError.networkTimedOut
                 }
-                return (
-                    responseData,
-                    HTTPURLResponse(
-                        url: request.url!,
-                        statusCode: 200,
-                        httpVersion: nil,
-                        headerFields: nil
-                    )!
-                )
+                return try .fixture(responseData)
             }
         )
         let sampler = CodexQuotaSampler(client: client, now: clock.now, saveReport: { _ in })
@@ -287,29 +309,14 @@ struct CodexQuotaSamplerRetryTests {
     }
 
     @Test func clockRollbackClearsCodexRefreshAndRetryDeadlines() async throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
-        let authURL = root.appendingPathComponent("auth.json")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        try Data(#"{"tokens":{"access_token":"test-token"}}"#.utf8).write(to: authURL)
-        defer { try? FileManager.default.removeItem(at: root) }
 
         let clock = CodexRetryClock()
         let counter = CodexRetryCounter()
         let client = CodexUsageClient(
-            authFileURL: authURL,
-            usageURL: try #require(URL(string: "https://example.com/usage")),
-            transport: { request in
+            transport: {
                 let attempt = counter.increment()
-                if attempt == 1 { throw URLError(.timedOut) }
-                let url = try #require(request.url)
-                let response = try #require(HTTPURLResponse(
-                    url: url,
-                    statusCode: 200,
-                    httpVersion: nil,
-                    headerFields: nil
-                ))
-                return (Data(#"{"plan_type":"plus"}"#.utf8), response)
+                if attempt == 1 { throw CodexUsageError.networkTimedOut }
+                return try .fixture(#"{"accountId":"test","rateLimits":{"planType":"plus","primary":{"usedPercent":20,"windowDurationMins":300}}}"#)
             }
         )
         let sampler = CodexQuotaSampler(client: client, now: clock.now, saveReport: { _ in })
@@ -329,31 +336,18 @@ struct CodexQuotaSamplerRetryTests {
     }
 
     @Test func quotaDecreaseTemporarilyUsesFastRefreshUntilTwoUnchangedResults() async throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
-        let authURL = root.appendingPathComponent("auth.json")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        try Data(#"{"tokens":{"access_token":"test-token"}}"#.utf8).write(to: authURL)
-        defer { try? FileManager.default.removeItem(at: root) }
 
         let counter = CodexRetryCounter()
         let responses = [
-            #"{"plan_type":"plus","rate_limit":{"primary_window":{"used_percent":20,"limit_window_seconds":18000},"secondary_window":{"used_percent":10,"limit_window_seconds":604800}}}"#,
-            #"{"plan_type":"plus","rate_limit":{"primary_window":{"used_percent":30,"limit_window_seconds":18000},"secondary_window":{"used_percent":10,"limit_window_seconds":604800}}}"#,
-            #"{"plan_type":"plus","rate_limit":{"primary_window":{"used_percent":30,"limit_window_seconds":18000},"secondary_window":{"used_percent":10,"limit_window_seconds":604800}}}"#,
-            #"{"plan_type":"plus","rate_limit":{"primary_window":{"used_percent":30,"limit_window_seconds":18000},"secondary_window":{"used_percent":10,"limit_window_seconds":604800}}}"#
-        ].map { Data($0.utf8) }
+            #"{"accountId":"test","rateLimits":{"planType":"plus","primary":{"usedPercent":20,"windowDurationMins":300},"secondary":{"usedPercent":10,"windowDurationMins":10080}}}"#,
+            #"{"accountId":"test","rateLimits":{"planType":"plus","primary":{"usedPercent":30,"windowDurationMins":300},"secondary":{"usedPercent":10,"windowDurationMins":10080}}}"#,
+            #"{"accountId":"test","rateLimits":{"planType":"plus","primary":{"usedPercent":30,"windowDurationMins":300},"secondary":{"usedPercent":10,"windowDurationMins":10080}}}"#,
+            #"{"accountId":"test","rateLimits":{"planType":"plus","primary":{"usedPercent":30,"windowDurationMins":300},"secondary":{"usedPercent":10,"windowDurationMins":10080}}}"#
+        ]
         let client = CodexUsageClient(
-            authFileURL: authURL,
-            transport: { request in
+            transport: {
                 let index = min(counter.increment() - 1, responses.count - 1)
-                let response = try #require(HTTPURLResponse(
-                    url: request.url!,
-                    statusCode: 200,
-                    httpVersion: nil,
-                    headerFields: nil
-                ))
-                return (responses[index], response)
+                return try .fixture(responses[index])
             }
         )
         let sampler = CodexQuotaSampler(client: client, saveReport: { _ in })

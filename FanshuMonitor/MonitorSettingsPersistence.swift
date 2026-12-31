@@ -27,13 +27,10 @@ extension MonitorSettings {
                 }
                 .store(in: &cancellables)
     
-            $colorSchemePreference
-                .dropFirst()
-                .sink { [weak self] newValue in
-                    self?.persist(newValue.rawValue, forKey: Keys.colorSchemePreference)
-                }
+            $festivalIcon.removeDuplicates().dropFirst()
+                .sink { [weak self] in self?.persist($0.rawValue, forKey: Keys.festivalIcon) }
                 .store(in: &cancellables)
-    
+
             $ringSource
                 .dropFirst()
                 .sink { [weak self] newValue in
@@ -111,6 +108,35 @@ extension MonitorSettings {
                 }
                 .store(in: &cancellables)
     
+            $f50Enabled
+                .dropFirst()
+                .sink { [weak self] in self?.persist($0, forKey: Keys.f50Enabled) }
+                .store(in: &cancellables)
+
+            $f50HeaderPreference
+                .dropFirst()
+                .removeDuplicates()
+                .sink { [weak self] in self?.persist($0.rawValue, forKey: Keys.f50HeaderPreference) }
+                .store(in: &cancellables)
+
+            $f50Metrics
+                .dropFirst()
+                .sink { [weak self] in self?.persist($0.map(\.rawValue).sorted(), forKey: Keys.f50Metrics) }
+                .store(in: &cancellables)
+
+            $f50LimitAlertsEnabled
+                .dropFirst()
+                .sink { [weak self] in self?.persist($0, forKey: Keys.f50LimitAlertsEnabled) }
+                .store(in: &cancellables)
+
+            $codexRecoveryAlertsEnabled
+                .dropFirst()
+                .sink { [weak self] enabled in
+                    self?.persist(enabled, forKey: Keys.codexRecoveryAlertsEnabled)
+                    if !enabled { self?.defaults.removeObject(forKey: CodexRecoveryTracker.storageKey) }
+                }
+                .store(in: &cancellables)
+
             $codexRefreshIntervalMinutes
                 .dropFirst()
                 .sink { [weak self] newValue in

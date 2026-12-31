@@ -1,6 +1,6 @@
 # 番薯Monitor
 
-面向 Apple Silicon 的 macOS 菜单栏系统监控、外接显示器控制与自动锁屏工具。
+在 Mac 菜单栏查看系统负载、功率分流、Codex 额度和 F50 信号，调整外接屏亮度，按日程锁屏。
 
 <p align="center">
   <img src="docs/images/icon-128.png" width="112" alt="番薯Monitor logo">
@@ -24,13 +24,13 @@
 
 番薯Monitor 是一个常驻菜单栏的 Mac 状态面板。它汇总 CPU、GPU、统一内存、电源、Codex 限额、鼠标和显示器状态；可根据鼠标所在屏幕分配 F1/F2 亮度键，并按时间策略直接锁定 macOS。
 
-当前版本：`0.3.6`
+当前版本：[0.3.7](https://github.com/louis16s/fanshu_monitor/releases/tag/v0.3.7) · [更新说明](docs/RELEASE_NOTES.md) · [F50 互动演示](https://louis16s.github.io/fanshu_monitor/zh/#f50)
 
 ## 主要功能
 
-- 菜单栏面板显示 CPU、GPU、统一内存、电源、Codex 限额和显示器状态
+- 菜单栏面板显示 CPU、GPU、统一内存、电源、Codex 限额和显示器状态。可自动切换节日图标，进度沿图标轮廓显示
 - Power 面板可选显示动态功率分流，线路方向与粗细对应适配器输入、系统使用和电池充放电状态
-- 提供读取实时功率分流和立即锁屏的 macOS 快捷指令动作。本机自签名版在已验证的 macOS 27.2 上缺少 Team ID，系统会拒绝运行时注册；需要使用带有效 Apple Team ID 的签名构建重新验证快捷指令。
+- 快捷指令支持读取功率分流和立即锁屏。无 Team ID 的本机签名可能无法注册这些动作
 - 根据鼠标所在屏幕控制外接显示器亮度
 - 面板显示时，内建屏亮度每 0.2 秒轻量同步系统实际值；重新打开应用只读取实际亮度，不回放历史调光
 - 内建屏和不可控外接屏会把 F1/F2 交回 macOS
@@ -41,36 +41,35 @@
 - 显示器探测、电池重遥测和 HID 数据按需加载
 - 内存面板显示 App 自身内存占用，便于观察常驻开销
 - 鼠标增强目前适配 Logitech MX Anywhere 3S，支持 DPI 读取/设定、按键映射和自定义快捷键录制
-- Codex 模块显示套餐、5H 与一周剩余额度、刷新时间，以及所有执行中对话的名称和进度
-- 关于页提供更新检查、项目链接和参考项目说明
+- Codex 从本机 CLI 读取当前套餐、5H 与 WEEK 剩余额度和重置时间，支持额度恢复提醒与本地活动任务
+- 可选 F50 模块通过 UFI-TOOLS 提供 10 种标题读数、仅信号格模式、50 项明细和流量到限提醒。默认关闭，离网自动隐藏
+- 关于页提供官网链接和手动更新检查
 
 ## 截图
 
-下面是当前 `0.3.6` 官网与动态面板预览。可以直接访问 [官网](https://louis16s.github.io/fanshu_monitor/) 操作显示器、锁屏、鼠标和 Codex 演示。
+[官网演示](https://louis16s.github.io/fanshu_monitor/zh/#f50)使用模拟数据，可以切换 F50 的信号强度和标题，也可体验显示器、锁屏、鼠标与 Codex 面板。
 
 <p align="center">
-  <img src="docs/images/site-preview.png" width="900" alt="番薯Monitor 官网与动态面板预览">
+  <img src="docs/images/site-preview.png" width="900" alt="番薯Monitor 菜单栏面板，含 Codex 剩余额度和 F50 彩色信号格">
 </p>
 
 ## 本机运行
 
-GitHub Releases 仅用于版本说明和源码，不提供可直接安装的二进制文件。克隆仓库后，在项目目录运行：
+GitHub Releases 仅提供版本说明和源码，不附带安装包。安装完整的 Xcode 26 或 27 和 Node.js 后，在源码根目录执行：
 
 ```bash
 ./script/build_and_run.sh --verify
 ```
 
-脚本会构建并启动本机版本。已配置 `Fanshu Monitor Local Code Signing` 证书的 Mac 会复用该证书，其余机器使用 ad hoc 签名。本机签名不等同于 Developer ID 签名或 Apple 公证。
+脚本优先使用指定的签名身份或唯一可用的 Apple Development 证书，其次使用 `Fanshu Monitor Local Code Signing`，否则使用 ad hoc 签名。本机构建不等同于 Developer ID 签名或 Apple 公证。
 
 首次使用时，在「系统设置 → 隐私与安全性」中按需授权辅助功能或输入监控。更换签名身份或 App 路径后，macOS 可能要求重新授权。
 
 ## 构建
 
-推荐使用项目内统一脚本，它会构建 Release、刷新 `outputs/番薯Monitor.app` 和 `outputs/番薯Monitor.zip`，并打开新版应用：
+`--verify` 会构建 Release、更新仓库上一级的 `../outputs/番薯Monitor.app` 和 `../outputs/番薯Monitor.zip`，并验证应用启动。产物仅保留在本机。
 
-```bash
-./script/build_and_run.sh --verify
-```
+仅构建、签名并打包可运行 `./script/build_and_run.sh --package`，不启动或停止应用。若输出目录里的应用正在运行，脚本会拒绝替换。
 
 版本号只需修改根目录的 [`VERSION`](VERSION)，运行构建脚本时会自动同步 Xcode、双语官网、README 和官网预览图；也可以单独运行 `node scripts/sync_version.js`。
 
@@ -80,9 +79,31 @@ GitHub Releases 仅用于版本说明和源码，不提供可直接安装的二�
 xcodebuild -project 番薯monitor.xcodeproj -scheme 番薯Monitor -configuration Release -destination 'platform=macOS' build
 ```
 
-## Codex 数据与隐私
+## Codex 额度与提醒
 
-Codex 限额读取需要本机 Codex 登录信息，并向 ChatGPT 的 Codex usage 服务请求额度。活动任务名称和进度从本机 Codex 会话文件读取，不会由番薯Monitor上传。可在设置中关闭 Codex 模块或活动任务指标；本地代理默认关闭。访问范围与安全说明见 [安全说明](docs/SECURITY.md)。
+番薯Monitor 只读取本机 Codex CLI 当前登录的额度。请先在官方 CLI 登录。若桌面版与 CLI 的登录不同，面板以 CLI 为准。番薯不安装 CLI，不接管登录，不启动或切换桌面窗口。
+
+查询按需启动本机 [Codex App Server](https://developers.openai.com/codex/app-server/)，通过标准输入输出调用 `account/rateLimits/read`。需要确认登录状态或套餐时，在同一进程调用 `account/read`，不请求令牌。查询结束后关闭管道。可选的本地代理仅用于额度查询，默认关闭。
+
+在「设置 → Codex」开启额度恢复提醒并允许 macOS 通知。同一登录的 5H 和 WEEK 分别计算，先实测低于 100%、再实测恢复至 100% 才提醒。缓存、预计重置时间和请求失败都不会触发通知。
+
+「活动任务」仅在面板打开且该项已勾选时读取当前 CLI 目录里的本地会话，任务名称和进度不上传。详见[安全说明](docs/SECURITY.md)。
+
+## F50 流量和信号
+
+在可信的 F50 网络开启「设置 → F50 → 在面板中显示」。检测到设备后点「前往登录」，输入 UFI-TOOLS 密码。设备地址为 `http://192.168.0.1:2333`，HTTP 未加密。离开该网络后面板自动隐藏。
+
+可选「保存密码并自动连接」。验证成功后，密码保存在这台 Mac 的钥匙串。再次识别到相同的网络和 F50 后自动连接。手动断开后不会立即重连；点击钥匙图标可忘记当前网络的密码。密码失效后需重新登录。
+
+「标题显示」可选剩余流量、剩余比例、今日用量、本月用量、实时网速、信号强度、信噪比、制式与频段、连接设备或 CPU 温度。选「不显示」只隐藏文字读数，右侧保留信号格，展开明细和到限提醒不变。网速的 ↓ 表示下行，↑ 表示上行。
+
+信号格按设备上报的档位着色：1 格红、2 格橙、3 格金黄、4 格草绿、5 格翠绿。0 格只保留灰色底轨；设备未返回格数时不绘制信号格。
+
+剩余流量为设备配置的上限减去当日、当月或账期用量，并非运营商账单。默认月流量使用设备累计收发之和；选择系统统计时使用系统月计数。「未设限」表示设备没有配置上限，「--」表示未取得可靠数据。
+
+信号标题优先显示当前制式的 RSRP（dBm）及设备上报的信号格，缺少功率时用格数。「信号」里的 RSRP、RSRQ 和「信噪比（自动）」随制式变化，按设备实际字段标为 SINR 或 SNR。也能单独勾选 5G 频段、频点或 LTE SINR 等；纯 5G 下设备可能不提供 LTE 数值。取消所有明细只保留标题，不影响到限提醒。
+
+登录后，「流量到限提醒」按实际字节数检查，同一周期和上限仅提醒一次。需允许 macOS 通知。关闭面板后停止实时采样；仅在提醒开启且已授权时，每分钟检查一次上限与对应计数。番薯不会修改 F50 的限额或断网策略。
 
 ## 验证
 

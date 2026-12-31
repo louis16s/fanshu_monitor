@@ -1,3 +1,22 @@
+## 0.3.7
+
+**F50 流量与信号**
+
+- 在「设置 → F50」启用 UFI-TOOLS 监控。可选 10 种标题读数和 50 项明细，离开设备网络后自动隐藏。
+- 标题选「不显示」时仍保留信号格。1 至 5 格依次为红、橙、金黄、草绿和翠绿。0 格显示灰色，缺失数据不当作 0 格。
+- 可按周期接收流量到限通知，也可选择用本机钥匙串保存密码。设备使用未加密的局域网 HTTP，请只在可信网络登录。
+
+**Codex 和菜单栏**
+
+- 通过本机 Codex CLI 读取当前登录的 5H、WEEK 剩余额度和重置时间。可选恢复通知只在实测额度从不足 100% 回到 100% 时发送。
+- 面板打开时按需读取本地活动任务。节日图标可自动切换，进度沿图标轮廓显示。
+
+**Source only · 仅发布源码**
+
+This release adds an optional F50 data and signal monitor, CLI-based Codex quota alerts and seasonal menu bar icons. No installable binaries are attached.
+
+Apple Silicon · macOS 26+ · [中文构建说明](https://github.com/louis16s/fanshu_monitor/blob/v0.3.7/README.md#本机运行) · [Build instructions](https://github.com/louis16s/fanshu_monitor/blob/v0.3.7/docs/README.en.md#run-locally)
+
 ## 0.3.6
 
 - 功率分流动画区分充电、电池辅助供电与纯电池供电，电池图标随剩余电量变色。

@@ -470,60 +470,86 @@ struct FanshuMonitorTests {
         defaults.removePersistentDomain(forName: suiteName)
     }
 
-    @Test func monitorColorSchemeDefaultsToSystemBlue() {
-        let defaults = UserDefaults(suiteName: "FanshuMonitorTests.colorScheme.default")!
-        defaults.removePersistentDomain(forName: "FanshuMonitorTests.colorScheme.default")
-
+    @Test func festivalSelectionSurvivesRelaunch() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
         let settings = MonitorSettings(defaults: defaults)
-
-        #expect(settings.colorSchemePreference == .systemBlue)
+        #expect(settings.festivalIcon == .automatic)
+        settings.festivalIcon = .christmas
+        #expect(MonitorSettings(defaults: defaults).festivalIcon == .christmas)
     }
 
-    @Test func monitorColorSchemeLoadsPersistedValue() {
-        let defaults = UserDefaults(suiteName: "FanshuMonitorTests.colorScheme.persisted")!
-        defaults.removePersistentDomain(forName: "FanshuMonitorTests.colorScheme.persisted")
-        defaults.set(MonitorColorSchemePreference.rose.rawValue, forKey: "settings.colorSchemePreference")
-
-        let settings = MonitorSettings(defaults: defaults)
-
-        #expect(settings.colorSchemePreference == .rose)
+    @MainActor @Test func festivalOutlinesAreDistinctClosedAndFitTheMenuBar() {
+        let icons = FestivalIcon.allCases.filter { $0 != .classic && $0 != .automatic }
+        let contours = MenuBarComputeRingIcon.contours
+        #expect(Set(contours.keys) == Set(icons))
+        var lengths = Set<Int>()
+        for contour in contours.values {
+            let box = contour.path.boundingBoxOfPath
+            #expect(CGRect(x: 0.675, y: 0.675, width: 16.65, height: 16.65).contains(box))
+            var first = CGPoint.zero
+            contour.path.applyWithBlock { element in
+                if element.pointee.type == .moveToPoint { first = element.pointee.points[0] }
+            }
+            #expect(contour.path.currentPoint == first)
+            #expect(contour.length > 30)
+            lengths.insert(Int(contour.length * 100))
+        }
+        #expect(lengths.count == icons.count)
     }
 
-    @Test func monitorColorSchemeFallsBackForUnknownValue() {
-        let defaults = UserDefaults(suiteName: "FanshuMonitorTests.colorScheme.unknown")!
-        defaults.removePersistentDomain(forName: "FanshuMonitorTests.colorScheme.unknown")
-        defaults.set("unknown", forKey: "settings.colorSchemePreference")
-
-        let settings = MonitorSettings(defaults: defaults)
-
-        #expect(settings.colorSchemePreference == .systemBlue)
+    @MainActor @Test func festivalDatesAndOverrides() throws {
+        let zone = try #require(TimeZone(identifier: "Asia/Shanghai"))
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let dates: [(Int, Int, FestivalIcon)] = [
+            (1, 1, .newYear), (2, 17, .spring), (2, 24, .classic), (3, 3, .lantern),
+            (6, 19, .dragonBoat), (9, 25, .moon), (10, 31, .halloween),
+            (12, 24, .christmas), (12, 25, .christmas), (12, 26, .classic)
+        ]
+        for (month, day, expected) in dates {
+            let date = try #require(calendar.date(from: DateComponents(year: 2026, month: month, day: day)))
+            #expect(FestivalIcon.automatic.resolved(at: date, zone: zone) == expected)
+            #expect(FestivalIcon.classic.resolved(at: date, zone: zone) == .classic)
+            #expect(FestivalIcon.moon.resolved(at: date, zone: zone) == .moon)
+        }
+        for icon in FestivalIcon.allCases {
+            #expect(!icon.title.hasPrefix("holiday."))
+            for dark in [false, true] {
+                let empty = MenuBarComputeRingIcon.image(load: 0, frame: 0, darkMode: dark, loadLevel: .idle, festival: icon)
+                let full = MenuBarComputeRingIcon.image(load: 100, frame: 0, darkMode: dark, loadLevel: .idle, festival: icon)
+                #expect(empty.size == CGSize(width: 18, height: 18))
+                #expect(empty.tiffRepresentation != full.tiffRepresentation)
+            }
+        }
     }
 
-    @Test func appearanceOptionsAreFocusedAndMigrateRemovedThemes() {
+    @Test func appearanceKeepsLanguageOptionsAndAuroraAccents() {
         #expect(AppLanguagePreference.allCases == [.system, .simplifiedChinese, .english])
-        #expect(MonitorColorSchemePreference.allCases.count == 4)
-        #expect(MonitorColorSchemePreference.allCases.contains(.aurora))
-        #expect(MonitorColorSchemePreference.allCases.allSatisfy { $0.previewColors.count == 4 })
-        #expect(MonitorColorSchemePreference.migratedValue("teal") == .aurora)
-        #expect(MonitorColorSchemePreference.migratedValue("nightVoyage") == .systemBlue)
+        for scheme in [ColorScheme.light, .dark] {
+            let palette = MonitorPalette(colorScheme: scheme)
+            #expect(palette.moduleTint(for: .cpu) == Color(hex: 0xF97316))
+            #expect(palette.displayTint == Color(hex: 0xA855F7))
+        }
     }
 
     @Test func codexUsagePayloadBuildsQuotaModule() throws {
         let json = """
         {
-          "plan_type": "pro",
-          "rate_limit": {
-            "primary_window": { "used_percent": 25, "reset_at": 1779385358 },
-            "secondary_window": { "used_percent": 40, "reset_at": 1779868997 }
+          "rateLimits": {
+            "planType": "pro",
+            "primary": { "usedPercent": 25, "resetsAt": 1779385358 },
+            "secondary": { "usedPercent": 40, "resetsAt": 1779868997 }
           },
-          "rate_limit_reset_credits": {
-            "available_count": 2,
-            "applicable_available_count": 1
+          "rateLimitResetCredits": {
+            "availableCount": 2,
+            "applicable_availableCount": 1
           }
         }
         """
 
-        let report = try CodexUsageClient.parseUsage(Data(json.utf8))
+        let report = try CodexRateLimits.fixture(json).report()
         let module = CodexQuotaSampler.module(from: report)
 
         #expect(module.kind == .codex)
@@ -539,19 +565,19 @@ struct FanshuMonitorTests {
     @Test func codexUsageClassifiesAWeeklyPrimaryWindowByDuration() throws {
         let json = """
         {
-          "plan_type": "plus",
-          "rate_limit": {
-            "primary_window": {
-              "used_percent": 9,
-              "reset_at": 1784505468,
-              "limit_window_seconds": 604800
+          "rateLimits": {
+            "planType": "plus",
+            "primary": {
+              "usedPercent": 9,
+              "resetsAt": 1784505468,
+              "windowDurationMins": 10080
             },
-            "secondary_window": null
+            "secondary": null
           }
         }
         """
 
-        let report = try CodexUsageClient.parseUsage(Data(json.utf8))
+        let report = try CodexRateLimits.fixture(json).report()
         let module = CodexQuotaSampler.module(from: report)
 
         #expect(module.value == 91)
@@ -561,56 +587,18 @@ struct FanshuMonitorTests {
         #expect(module.metrics.first { $0.name == "reset-credits" }?.value == "--")
     }
 
-    @Test func codexUsageBuildsResetDatesFromRelativeDurationsWhenAbsoluteDatesAreMissing() throws {
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let json = """
-        {
-          "plan_type": "plus",
-          "rate_limit": {
-            "primary_window": {
-              "used_percent": 30,
-              "reset_at": null,
-              "reset_after_seconds": 1800,
-              "limit_window_seconds": 18000
-            },
-            "secondary_window": {
-              "used_percent": 10,
-              "reset_at": null,
-              "reset_after_seconds": 86400,
-              "limit_window_seconds": 604800
-            }
-          }
-        }
-        """
-
-        let report = try CodexUsageClient.parseUsage(Data(json.utf8), now: now)
+    @Test func codexMissingResetDateDoesNotInventOne() throws {
+        let data = try CodexRateLimits.fixture(#"{"rateLimits":{"primary":{"usedPercent":30,"windowDurationMins":300,"resetsAt":null}}}"#)
+        let report = try data.report()
+        #expect(report.periods.first?.resetAt == nil)
         let module = CodexQuotaSampler.module(from: report)
-
-        #expect(report.periods.first { $0.id == "5h" }?.resetAt == now.addingTimeInterval(1800))
-        #expect(report.periods.first { $0.id == "week" }?.resetAt == now.addingTimeInterval(86400))
-        #expect(module.metrics.first { $0.name == "five-hour-reset" }?.value != "--")
-        #expect(module.metrics.first { $0.name == "weekly-reset" }?.value != "--")
+        #expect(module.metrics.first { $0.name == "five-hour-reset" }?.value == "--")
     }
 
-    @Test func codexUsagePrefersAbsoluteResetDateOverRelativeDuration() throws {
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let absoluteReset = now.addingTimeInterval(7200)
-        let json = """
-        {
-          "rate_limit": {
-            "primary_window": {
-              "used_percent": 30,
-              "reset_at": \(absoluteReset.timeIntervalSince1970),
-              "reset_after_seconds": 1800,
-              "limit_window_seconds": 18000
-            }
-          }
-        }
-        """
-
-        let report = try CodexUsageClient.parseUsage(Data(json.utf8), now: now)
-
-        #expect(report.periods.first { $0.id == "5h" }?.resetAt == absoluteReset)
+    @Test func codexUsageUsesAbsoluteResetDateInSeconds() throws {
+        let data = try CodexRateLimits.fixture(#"{"rateLimits":{"primary":{"usedPercent":30,"windowDurationMins":300,"resetsAt":1800007200}}}"#)
+        let report = try data.report()
+        #expect(report.periods.first { $0.id == "5h" }?.resetAt == Date(timeIntervalSince1970: 1_800_007_200))
     }
 
     @Test func codexResetCreditsMetricIsDisabledByDefault() {
@@ -759,15 +747,6 @@ struct FanshuMonitorTests {
         #expect(MonitorKind.cpu.resolvedPanelMetricIDs(from: ["system"]) == ["system"])
     }
 
-    @MainActor @Test func batteryIconColorsFollowRoundedPercentage() {
-        #expect(BatteryLevelTint.color(for: 10.4) == .red)
-        #expect(BatteryLevelTint.color(for: 11) == .orange)
-        #expect(BatteryLevelTint.color(for: 25) == .orange)
-        #expect(BatteryLevelTint.color(for: 26) == .teal)
-        #expect(BatteryLevelTint.color(for: 50) == .teal)
-        #expect(BatteryLevelTint.color(for: 51) == .green)
-        #expect(BatteryLevelTint.color(for: .nan) == .secondary)
-    }
 
     @Test func powerFlowRejectsStaleDirectionAfterUnplugging() {
         #expect(BatteryPowerConnectionState.charging.canReuseFlow(from: "charging"))
@@ -951,7 +930,6 @@ struct FanshuMonitorTests {
 
     @Test func codexTransportTimeoutUsesResponsiveError() {
         #expect(CodexUsageClient.requestTimeout == 12)
-        #expect(CodexUsageClient.mapTransportError(URLError(.timedOut)) == .networkTimedOut)
         #expect(CodexUsageError.networkTimedOut.localizedDescription == "连接超时")
     }
 
@@ -960,6 +938,7 @@ struct FanshuMonitorTests {
         let defaults = UserDefaults(suiteName: suiteName)!
         defaults.removePersistentDomain(forName: suiteName)
         let report = CodexQuotaReport(
+            loginRevision: "login-a",
             planType: "plus",
             periods: [
                 CodexQuotaSnapshot(
@@ -975,7 +954,9 @@ struct FanshuMonitorTests {
         )
 
         CodexQuotaCache.save(report, defaults: defaults)
-        let module = CodexQuotaCache.loadModule(defaults: defaults)
+        let module = CodexQuotaCache.loadModule(defaults: defaults, revision: "login-a")
+        #expect(CodexQuotaCache.loadModule(defaults: defaults, revision: "login-b") == nil)
+        #expect(CodexQuotaCache.loadModule(defaults: defaults, revision: nil) == nil)
 
         #expect(module?.summary == "Plus")
         #expect(module?.metrics.first { $0.name == "weekly" }?.value == "87%")

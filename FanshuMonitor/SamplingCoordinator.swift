@@ -4,11 +4,12 @@ import Foundation
 /// sample concurrently.
 actor SamplingCoordinator {
     private var workers: [MonitorKind: MonitorModuleSamplerWorker] = [:]
+    private let makeCodexSampler: @Sendable () -> CodexQuotaSampler
     private var codexSampler: CodexQuotaSampler?
     private var latestResidencyRequestID: UInt64 = 0
 
-    init(codexSampler: CodexQuotaSampler? = nil) {
-        self.codexSampler = codexSampler
+    init(makeCodexSampler: @escaping @Sendable () -> CodexQuotaSampler = { CodexQuotaSampler() }) {
+        self.makeCodexSampler = makeCodexSampler
     }
 
     func retainSamplers(
@@ -59,22 +60,15 @@ actor SamplingCoordinator {
     ) async -> CodexRefreshResult? {
         guard !Task.isCancelled else { return nil }
         let codexSampler = activeCodexSampler()
-        let module = await codexSampler.sample(
+        let result = await codexSampler.refresh(
             previous: previous,
             force: force,
             refreshInterval: refreshInterval,
             adaptiveRefreshInterval: adaptiveRefreshInterval
         )
-        guard !Task.isCancelled else { return nil }
-        return CodexRefreshResult(
-            module: module,
-            refreshInterval: await codexSampler.effectiveRefreshInterval(
-                defaultInterval: refreshInterval,
-                adaptiveInterval: adaptiveRefreshInterval
-            ),
-            scheduledResetRefreshDate: await codexSampler.scheduledResetRefreshDate(),
-            scheduledRetryRefreshDate: await codexSampler.scheduledRetryRefreshDate()
-        )
+        // Hiding the module can unload the sampler while it reads.
+        guard !Task.isCancelled, self.codexSampler === codexSampler else { return nil }
+        return result
     }
 
     private func worker(for kind: MonitorKind) -> MonitorModuleSamplerWorker {
@@ -90,7 +84,7 @@ actor SamplingCoordinator {
         if let codexSampler {
             return codexSampler
         }
-        let sampler = CodexQuotaSampler()
+        let sampler = makeCodexSampler()
         codexSampler = sampler
         return sampler
     }
@@ -98,6 +92,7 @@ actor SamplingCoordinator {
 
 nonisolated struct CodexRefreshResult: Sendable {
     let module: MonitorModule
+    let lastSuccessfulRefreshDate: Date?
     let refreshInterval: TimeInterval
     let scheduledResetRefreshDate: Date?
     let scheduledRetryRefreshDate: Date?

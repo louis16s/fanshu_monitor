@@ -15,7 +15,8 @@ nonisolated enum MonitorSamplingPolicy {
     static func activeKinds(
         visibleKinds: Set<MonitorKind>,
         panelVisible: Bool,
-        ringSource: HaloRingSource
+        ringSource: HaloRingSource,
+        codexAlerts: Bool = false
     ) -> Set<MonitorKind> {
         guard !panelVisible else {
             return visibleKinds
@@ -38,7 +39,7 @@ nonisolated enum MonitorSamplingPolicy {
         }
         // GPU values come from one lightweight registry snapshot. Warm the
         // visible GPU module at its background cadence even for other rings.
-        return visibleKinds.intersection(ringKinds.union([.gpu]))
+        return visibleKinds.intersection(ringKinds.union(codexAlerts ? [.gpu, .codex] : [.gpu]))
     }
 }
 
@@ -111,6 +112,15 @@ final class MonitorRefreshSchedule {
 
     func setInterval(_ interval: TimeInterval, for kind: MonitorKind) {
         intervals[kind] = max(tickInterval, interval)
+    }
+
+    func applyCodexRefresh(_ result: CodexRefreshResult) {
+        setInterval(result.refreshInterval, for: .codex)
+        // The launch time only reserves a slot. A slow response must not make
+        // the next regular tick arrive before the cached quota expires.
+        if result.scheduledRetryRefreshDate == nil, let date = result.lastSuccessfulRefreshDate {
+            lastRefreshDates[.codex] = date
+        }
     }
 
     static func dedicatedCPUInterval(panelVisible: Bool, visibleKinds: Set<MonitorKind>) -> TimeInterval? {

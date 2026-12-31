@@ -78,11 +78,7 @@ struct MetricGlassRow: View {
         case .battery:
             EmptyView()
         case .codex:
-            ProgressMeter(
-                value: codexQuota?.progressValue ?? 0,
-                tint: tint,
-                theme: theme
-            )
+            ProgressMeter(value: codexQuota?.progressValue ?? 0, tint: tint, theme: theme)
                 .frame(width: 72, height: 3)
         }
     }
@@ -91,9 +87,31 @@ struct MetricGlassRow: View {
 
 // MARK: - Detail Grid
 
+/// MenuBarExtra proposes very short heights while measuring its window. Let
+/// the list choose its intrinsic height first so those probes cannot turn
+/// short lists into zero-height scroll views.
+struct PanelDetailList<Content: View>: View {
+    let maximumHeight: CGFloat
+    let scrollIdentifier: String
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        ViewThatFits(in: .vertical) {
+            content.fixedSize(horizontal: false, vertical: true)
+            ScrollView(.vertical) { content }
+                .scrollContentBackground(.hidden)
+                .scrollIndicators(.hidden)
+                .frame(height: maximumHeight)
+                .accessibilityIdentifier(scrollIdentifier)
+        }
+        .frame(maxHeight: maximumHeight)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 struct MetricDetailGrid: View {
     let metrics: [MonitorMetric]
-    let kind: MonitorKind
+    let kind: MonitorKind?
     let theme: MonitorPanelTheme
     var showsSeparator = true
 
@@ -106,7 +124,7 @@ struct MetricDetailGrid: View {
         VStack(spacing: 7) {
             if showsSeparator {
                 Rectangle()
-                    .fill(theme.rowSeparator(for: kind))
+                    .fill(kind.map(theme.rowSeparator(for:)) ?? theme.palette.neutralSeparator)
                     .frame(height: 1)
                     .padding(.leading, 28)
             }
@@ -122,14 +140,14 @@ struct MetricDetailGrid: View {
 
     private func metricCell(_ metric: MonitorMetric, theme: MonitorPanelTheme) -> some View {
         HStack(spacing: 6) {
-            Text(localizedMetricName(kind: kind, id: metric.name))
+            Text(kind.map { localizedMetricName(kind: $0, id: metric.name) } ?? metric.name.rawValue)
                 .panelCaptionFont(size: 10)
                 .foregroundStyle(theme.captionText)
                 .lineLimit(1)
 
             Spacer(minLength: 4)
 
-            Text(localizedMetricValue(kind: kind, metric: metric))
+            Text(kind.map { localizedMetricValue(kind: $0, metric: metric) } ?? metric.value)
                 .panelMonoFont(size: 11, weight: .semibold)
                 .foregroundStyle(theme.secondaryText)
                 .lineLimit(1)
@@ -162,6 +180,17 @@ private struct CodexMetricDetailGrid: View {
 
     var body: some View {
         VStack(spacing: 7) {
+            if !tasks.isEmpty {
+                PanelDetailList(maximumHeight: 192, scrollIdentifier: "panel.codex.tasks") {
+                    taskRows
+                }
+            }
+            MetricDetailGrid(metrics: quotaMetrics, kind: .codex, theme: theme)
+        }
+    }
+
+    private var taskRows: some View {
+        VStack(spacing: 6) {
             ForEach(tasks) { task in
                 HStack(spacing: 6) {
                     Image(systemName: "circle.dashed.inset.filled")
@@ -171,7 +200,8 @@ private struct CodexMetricDetailGrid: View {
                     Text(task.title)
                         .panelCaptionFont(size: 10)
                         .foregroundStyle(theme.captionText)
-                        .lineLimit(1)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                         .truncationMode(.tail)
 
                     Spacer(minLength: 6)
@@ -189,12 +219,13 @@ private struct CodexMetricDetailGrid: View {
                         .panelMonoFont(size: 10, weight: .semibold)
                         .foregroundStyle(theme.secondaryText)
                         .lineLimit(1)
+                        .fixedSize()
                 }
                 .padding(.leading, 28)
-                .help(task.activeStep ?? String(localized: "codex.task.running"))
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("panel.codex.task")
+                .help([task.title, task.activeStep].compactMap { $0 }.joined(separator: "\n"))
             }
-
-            MetricDetailGrid(metrics: quotaMetrics, kind: .codex, theme: theme)
         }
     }
 }

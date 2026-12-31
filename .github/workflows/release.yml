@@ -42,6 +42,12 @@ jobs:
           )"
           test -n "$app_version"
           test "$tag_version" = "$app_version"
+          test "$tag_version" = "$(cat VERSION)"
+          awk -v version="$tag_version" '
+            /^## / { if (found) exit; found = ($0 == "## " version); next }
+            found { print }
+          ' docs/RELEASE_NOTES.md > "$RUNNER_TEMP/release-notes.md"
+          grep -q '[^[:space:]]' "$RUNNER_TEMP/release-notes.md"
 
       - name: Run tests
         run: |
@@ -59,6 +65,5 @@ jobs:
       - name: Create source-only release
         uses: softprops/action-gh-release@b4309332981a82ec1c5618f44dd2e27cc8bfbfda # v3.0.0
         with:
-          body_path: docs/RELEASE_NOTES.md
-          generate_release_notes: true
-          fail_on_unmatched_files: false
+          body_path: ${{ runner.temp }}/release-notes.md
+          generate_release_notes: false
